@@ -13,6 +13,11 @@ do
         mkdir bin"$optflag" 2>/dev/null
         _gnubuild="/usr/riscv64/riscv64-linux-gnu-g++-11 -std=c++11 $arg.c -o bin"$optflag"/$arg -O"$optflag" $includes -latomic -static -fsigned-char -Wno-format -Wno-format-security"
 
+        # nantst requires NaNs, infinities, and signed zeros at every level.
+        if [ "$arg" = nantst ] && [ "$optflag" = fast ]; then
+            _gnubuild="$_gnubuild -fno-fast-math"
+        fi
+
         if [ "$optflag" != "fast" ]; then
             $_gnubuild &
         else    

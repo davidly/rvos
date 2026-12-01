@@ -138,6 +138,17 @@ No PATH changes are required. On Linux, the cross-build helpers default to
 full executable prefix. Run C build scripts from `c_tests` and Fortran build
 scripts from `f_tests`.
 
+`nantst` is compiled with `-fno-fast-math` appended after `-Ofast` for
+`binfast`, since its NaN, infinity, and signed-zero checks require IEEE
+semantics. The baseline for this case uses the strict floating-point
+output; other tests retain their requested optimization flags.
+`ttypes` remains compiler-sensitive: fused multiply-add contraction can
+change printed sums even at `-O2`/`-O3`, and its integer-overflow cases
+intentionally have compiler-dependent behavior. Rust's `real` test may
+also differ in the last bit of transcendental results such as `acosf`.
+These cases should be compared using matching toolchains or numerical
+tolerances rather than assuming all printed digits are portable.
+
 The Fortran suite is copied from `sparcos`, with little-endian stream-byte
 expectations and a recursive-call test adapted to spill arguments beyond
 RISC-V's eight integer argument registers. It covers sequential/stream I/O,
