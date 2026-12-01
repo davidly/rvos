@@ -1,0 +1,13 @@
+#!/bin/bash
+_rvos_root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
+if [ "$(uname -s)" = Darwin ]; then
+    _rvos_default="$_rvos_root/toolchains/riscv64-gcc-14.3.0-macos/bin/riscv64-buildroot-linux-gnu"
+else
+    _rvos_default=/usr/bin/riscv64-linux-gnu
+fi
+# Override the full executable prefix to select another Linux cross-toolchain.
+toolchain=${RISCV_TOOLCHAIN_PREFIX:-$_rvos_default}
+gcc="$toolchain-gcc"
+cxx="$toolchain-g++"
+gfortran="$toolchain-gfortran"
+objdump="$toolchain-objdump"

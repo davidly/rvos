@@ -1,8 +1,8 @@
 #!/bin/bash
 
-_rvoscmd="rvos"
+_rvoscmd="./rvos"
 if [ "$1" = "nested" ]; then
-    _rvoscmd="rvos -h:200 bin/rvos"
+    _rvoscmd="./rvos -h:200 bin/rvos"
 elif [ "$1" = "native" ]; then
     _rvoscmd=""
 elif [ "$1" = "rvoscl" ]; then
@@ -93,3 +93,7 @@ done
 date_time=$(date)
 echo "$date_time" >>$outputfile
 diff baseline_$outputfile $outputfile
+status=$?
+# Keep the Fortran output and baseline separate from the C/Rust regression.
+(cd f_tests && bash ./runall.sh "$@") || status=1
+exit "$status"

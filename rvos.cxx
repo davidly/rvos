@@ -1909,6 +1909,7 @@ static const SysCall syscalls[] =
     { "SYS_mmap", SYS_mmap },
     { "SYS_mprotect", SYS_mprotect },
     { "SYS_madvise", SYS_madvise },
+    { "SYS_riscv_hwprobe", SYS_riscv_hwprobe },
     { "SYS_riscv_flush_icache", SYS_riscv_flush_icache },
     { "SYS_wait4", SYS_wait4 },
     { "SYS_prlimit64", SYS_prlimit64 },
@@ -5390,6 +5391,14 @@ void emulator_invoke_svc( CPUClass & cpu )
         {
             errno = EPERM;
             update_result_errno( cpu, -1 );
+            break;
+        }
+        case SYS_riscv_hwprobe :
+        {
+            // Newer glibc probes optional RISC-V extensions during startup.
+            // Report the syscall as unavailable so it uses its baseline fallback.
+            // Return Linux ENOSYS directly; macOS uses a different errno value.
+            ACCESS_REG( REG_RESULT ) = (REG_TYPE) -38;
             break;
         }
         case SYS_riscv_flush_icache :

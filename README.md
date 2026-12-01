@@ -37,6 +37,155 @@ Loads and runs Linux RISC-V .elf files on Linux, MacOS, and Windows.
     * mmap calls work provided calls use flags ( MAP_PRIVATE | MAP_ANONYMOUS ). See tests\tmmap.c for an example. This is how clib uses mmap.
     * Works with Rust apps provided they're statically linked, e.g.: rustc -O -C target-feature=+crt-static sample.rs
     
+## macOS setup (Apple Silicon)
+
+The installers below support Apple Silicon Macs (`arm64`) with Homebrew
+under `/opt/homebrew`. They do not currently support Intel Macs. No Linux
+VM or existing RISC-V compiler is needed. Install Xcode Command Line Tools
+with `xcode-select --install` if they are missing, and install
+[Homebrew](https://brew.sh/) before continuing.
+
+For a fresh checkout, build the native emulator first, then install the
+C/C++/Fortran and Rust cross-compilers in that order. Rust uses the GCC
+linker and Linux libraries from the first installation:
+
+```sh
+mkdir -p ~/github
+cd ~/github
+git clone https://github.com/davidly/rvos.git
+cd rvos
+brew install gmp mpfr libmpc isl
+bash mmac.sh
+JOBS=8 bash tools/build-macos-toolchain.sh /private/tmp/rvos-macos-build
+bash tools/install-rust-toolchain.sh
+```
+
+For an existing checkout, start with `cd ~/github/rvos` and skip cloning.
+Allow several minutes and approximately 4 GB of temporary disk space for
+the GCC build. Lower `JOBS` if needed. The scripts download and verify the
+required archives; compiler sources and the Linux runtime do not need to
+be located manually. Installed compiler binaries are local build outputs,
+not files supplied by a Git checkout.
+
+Build and check the test programs:
+
+```sh
+cd ~/github/rvos
+(cd c_tests && ./mall.sh)
+./rvos c_tests/bin2/e
+(cd f_tests && ./mall.sh && ./runall.sh)
+(cd rust_tests && ./mall.sh)
+./rvos rust_tests/bin2/e
+```
+
+Once the builds and checks succeed, remove the temporary GCC build tree:
+
+```sh
+rm -rf /private/tmp/rvos-macos-build
+```
+
+Keep `toolchains/riscv64-gcc-14.3.0-macos` and `toolchains/rust`: these are
+the installed compilers used by the test scripts. The Rust installer
+cleans up its own temporary download directory. Neither installation
+requires editing PATH or replacing an existing system/Homebrew compiler.
+The language-specific sections below describe individual test commands,
+Cargo projects, and how to resume or customize installation.
+
+## macOS RISC-V C/C++ and Fortran toolchain
+
+The native Apple Silicon cross-compiler builds static, little-endian RISC-V
+64 Linux executables with the `rv64gc` instruction set and `lp64d` ABI.
+GCC 14.3.0 and binutils 2.43.1 are built from source. Target glibc headers,
+startup objects, libgcc, libstdc++, and libatomic come from Bootlin's
+checksum-verified `riscv64-lp64d--glibc--stable-2025.08-1` SDK. The macOS
+compiler programs and RISC-V libgfortran are built locally; Linux-hosted
+compiler executables are not used. LTO and libquadmath are disabled.
+The emulator returns Linux `ENOSYS` for `riscv_hwprobe`, allowing this glibc
+to fall back to its baseline implementation during startup. RISC-V glibc
+has stubs for floating-point exception trapping; Fortran links may warn
+about `feenableexcept`, `fedisableexcept`, and `fegetexcept`. These tests
+do not request exception trapping.
+
+With Xcode developer tools installed:
+
+```sh
+brew install gmp mpfr libmpc isl
+cd ~/github/rvos
+JOBS=8 bash tools/build-macos-toolchain.sh /private/tmp/rvos-macos-build
+```
+
+The installation is `toolchains/riscv64-gcc-14.3.0-macos`. It depends on the
+Homebrew libraries under `/opt/homebrew`, but does not need the temporary
+build directory after installation. Keep that directory only when resuming
+a build. Use a fresh work directory when changing the optional installation
+prefix (second argument).
+
+```sh
+cd c_tests
+./m.sh e 2       # One C++ test at one optimization level.
+./monerv.sh e    # One C++ test at all five levels.
+./mallrv.sh      # All C++ and assembly tests; ./mall.sh also selects this on macOS.
+../rvos bin2/e
+cd ../f_tests
+./mall.sh       # All 11 Fortran programs, each at 0, 1, 2, 3, and fast.
+./runall.sh     # Check all 55 executions against the Fortran baseline.
+cd ..
+./runall.sh     # Existing C/Rust regression plus the Fortran suite.
+```
+
+No PATH changes are required. On Linux, the cross-build helpers default to
+`/usr/bin/riscv64-linux-gnu-*`; set `RISCV_TOOLCHAIN_PREFIX` to select another
+full executable prefix. Run C build scripts from `c_tests` and Fortran build
+scripts from `f_tests`.
+
+The Fortran suite is copied from `sparcos`, with little-endian stream-byte
+expectations and a recursive-call test adapted to spill arguments beyond
+RISC-V's eight integer argument registers. It covers sequential/stream I/O,
+array descriptors and temporaries, complex arithmetic, recursive frames,
+64-bit bit operations, character arguments, and the original benchmarks.
+The runner ignores timestamp lines and reports nonzero test exits or output
+differences. The older root C/Rust baseline comparison still includes
+host-dependent timestamps and paths.
+
+## macOS Rust cross-compiler
+
+The official Rust `riscv64gc-unknown-linux-gnu` target works with this
+emulator and the GCC linker above. The isolated Rust 1.100.1 installation
+is under `toolchains/rust`; it does not replace Homebrew Rust or change
+shell profiles. The installer uses rustup's minimal profile and adds the
+RISC-V standard library:
+
+```sh
+cd ~/github/rvos
+bash tools/install-rust-toolchain.sh
+cd rust_tests
+./m.sh e 2       # Static executable bin2/e and assembly bin2/e.s.
+./mall.sh       # All ten tests at optimization levels 0, 1, 2, and 3.
+../rvos bin2/e
+```
+
+The test scripts select the target, GCC linker, static C runtime, and static
+relocation model explicitly. No PATH changes are needed. `RVOS_RUST_TOOLCHAIN`
+selects another installed Rust version; use the same setting with the
+installer to add that version and its target library.
+
+For Cargo projects, this wrapper selects the same compiler, linker, target,
+static-link flags, and `rvos` runner, including C/C++ tool prefixes for
+build scripts:
+
+```sh
+cd /path/to/cargo/project
+~/github/rvos/tools/cargo-riscv64.sh build
+~/github/rvos/tools/cargo-riscv64.sh run
+```
+
+All 40 test variants were compiled and run successfully, and an offline
+Cargo smoke project built and ran through the wrapper. Rust's linker may
+report glibc warnings about DNS/user-account helpers in the standard
+library; network functionality is outside the emulator's supported APIs.
+See the [official Rust target documentation](https://doc.rust-lang.org/rustc/platform-support/riscv64gc-unknown-linux-gnu.html)
+for the target's platform requirements.
+
 * Files:
     * riscv.?xx       Emulates a RISC-V processor in M mode.
     * rvos.cxx        Loads .elf files and executes them using the riscv.?xx emulator. Emulates some Linux syscalls.

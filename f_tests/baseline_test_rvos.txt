@@ -1,0 +1,252 @@
+Mon 09/01/2025 12:35:09.20
+test bin0/primes
+ Prime numbers up to         100 :
+           2
+           3
+           5
+           7
+          11
+          13
+          17
+          19
+          23
+          29
+          31
+          37
+          41
+          43
+          47
+          53
+          59
+          61
+          67
+          71
+          73
+          79
+          83
+          89
+          97
+ Total primes found:          25
+test bin1/primes
+ Prime numbers up to         100 :
+           2
+           3
+           5
+           7
+          11
+          13
+          17
+          19
+          23
+          29
+          31
+          37
+          41
+          43
+          47
+          53
+          59
+          61
+          67
+          71
+          73
+          79
+          83
+          89
+          97
+ Total primes found:          25
+test bin2/primes
+ Prime numbers up to         100 :
+           2
+           3
+           5
+           7
+          11
+          13
+          17
+          19
+          23
+          29
+          31
+          37
+          41
+          43
+          47
+          53
+          59
+          61
+          67
+          71
+          73
+          79
+          83
+          89
+          97
+ Total primes found:          25
+test bin3/primes
+ Prime numbers up to         100 :
+           2
+           3
+           5
+           7
+          11
+          13
+          17
+          19
+          23
+          29
+          31
+          37
+          41
+          43
+          47
+          53
+          59
+          61
+          67
+          71
+          73
+          79
+          83
+          89
+          97
+ Total primes found:          25
+test binfast/primes
+ Prime numbers up to         100 :
+           2
+           3
+           5
+           7
+          11
+          13
+          17
+          19
+          23
+          29
+          31
+          37
+          41
+          43
+          47
+          53
+          59
+          61
+          67
+          71
+          73
+          79
+          83
+          89
+          97
+ Total primes found:          25
+test bin0/sieve
+ 10 iterations
+   1899 primes
+test bin1/sieve
+ 10 iterations
+   1899 primes
+test bin2/sieve
+ 10 iterations
+   1899 primes
+test bin3/sieve
+ 10 iterations
+   1899 primes
+test binfast/sieve
+ 10 iterations
+   1899 primes
+test bin0/e
+ 27 1 8 2 8 1 8 2 8 4 5 9 0 4 5 2 3 5 3 6 0 2 8 7 4 7 1 3 5 2 6 6 2 4 9 7 7 5 7 2 4 7 0 9 3 6 9 9 9 5 9 5 7 4 9 6 6 9 6 7 6 2 7 7 2 4 0 7 6 6 3 0 3 5 3 5 4 7 5 9 4 5 7 1 3 8 2 1 7 8 5 2 5 1 6 6 4 2 7 4 2 7 4 6 6 3 9 1 9 3 2 0 0 3 0 5 9 9 2 1 8 1 7 4 1 3 5 9 6 6 2 9 0 4 3 5 7 2 9 0 0 3 3 4 2 9 5 2 6 0 5 9 5 6 3 0 7 3 8 1 3 2 3 2 8 6 2 7 9 4 3 4 9 0 7 6 3 2 3 3 8 2 9 8 8 0 7 5 3 1 9  done
+test bin1/e
+ 27 1 8 2 8 1 8 2 8 4 5 9 0 4 5 2 3 5 3 6 0 2 8 7 4 7 1 3 5 2 6 6 2 4 9 7 7 5 7 2 4 7 0 9 3 6 9 9 9 5 9 5 7 4 9 6 6 9 6 7 6 2 7 7 2 4 0 7 6 6 3 0 3 5 3 5 4 7 5 9 4 5 7 1 3 8 2 1 7 8 5 2 5 1 6 6 4 2 7 4 2 7 4 6 6 3 9 1 9 3 2 0 0 3 0 5 9 9 2 1 8 1 7 4 1 3 5 9 6 6 2 9 0 4 3 5 7 2 9 0 0 3 3 4 2 9 5 2 6 0 5 9 5 6 3 0 7 3 8 1 3 2 3 2 8 6 2 7 9 4 3 4 9 0 7 6 3 2 3 3 8 2 9 8 8 0 7 5 3 1 9  done
+test bin2/e
+ 27 1 8 2 8 1 8 2 8 4 5 9 0 4 5 2 3 5 3 6 0 2 8 7 4 7 1 3 5 2 6 6 2 4 9 7 7 5 7 2 4 7 0 9 3 6 9 9 9 5 9 5 7 4 9 6 6 9 6 7 6 2 7 7 2 4 0 7 6 6 3 0 3 5 3 5 4 7 5 9 4 5 7 1 3 8 2 1 7 8 5 2 5 1 6 6 4 2 7 4 2 7 4 6 6 3 9 1 9 3 2 0 0 3 0 5 9 9 2 1 8 1 7 4 1 3 5 9 6 6 2 9 0 4 3 5 7 2 9 0 0 3 3 4 2 9 5 2 6 0 5 9 5 6 3 0 7 3 8 1 3 2 3 2 8 6 2 7 9 4 3 4 9 0 7 6 3 2 3 3 8 2 9 8 8 0 7 5 3 1 9  done
+test bin3/e
+ 27 1 8 2 8 1 8 2 8 4 5 9 0 4 5 2 3 5 3 6 0 2 8 7 4 7 1 3 5 2 6 6 2 4 9 7 7 5 7 2 4 7 0 9 3 6 9 9 9 5 9 5 7 4 9 6 6 9 6 7 6 2 7 7 2 4 0 7 6 6 3 0 3 5 3 5 4 7 5 9 4 5 7 1 3 8 2 1 7 8 5 2 5 1 6 6 4 2 7 4 2 7 4 6 6 3 9 1 9 3 2 0 0 3 0 5 9 9 2 1 8 1 7 4 1 3 5 9 6 6 2 9 0 4 3 5 7 2 9 0 0 3 3 4 2 9 5 2 6 0 5 9 5 6 3 0 7 3 8 1 3 2 3 2 8 6 2 7 9 4 3 4 9 0 7 6 3 2 3 3 8 2 9 8 8 0 7 5 3 1 9  done
+test binfast/e
+ 27 1 8 2 8 1 8 2 8 4 5 9 0 4 5 2 3 5 3 6 0 2 8 7 4 7 1 3 5 2 6 6 2 4 9 7 7 5 7 2 4 7 0 9 3 6 9 9 9 5 9 5 7 4 9 6 6 9 6 7 6 2 7 7 2 4 0 7 6 6 3 0 3 5 3 5 4 7 5 9 4 5 7 1 3 8 2 1 7 8 5 2 5 1 6 6 4 2 7 4 2 7 4 6 6 3 9 1 9 3 2 0 0 3 0 5 9 9 2 1 8 1 7 4 1 3 5 9 6 6 2 9 0 4 3 5 7 2 9 0 0 3 3 4 2 9 5 2 6 0 5 9 5 6 3 0 7 3 8 1 3 2 3 2 8 6 2 7 9 4 3 4 9 0 7 6 3 2 3 3 8 2 9 8 8 0 7 5 3 1 9  done
+test bin0/ttt
+  moves:  64930
+test bin1/ttt
+  moves:  64930
+test bin2/ttt
+  moves:  64930
+test bin3/ttt
+  moves:  64930
+test binfast/ttt
+  moves:  64930
+test bin0/mm
+    465880
+mm completed with great success
+test bin1/mm
+    465880
+mm completed with great success
+test bin2/mm
+    465880
+mm completed with great success
+test bin3/mm
+    465880
+mm completed with great success
+test binfast/mm
+    465880
+mm completed with great success
+test bin0/unformatted
+unformatted completed with great success
+test bin1/unformatted
+unformatted completed with great success
+test bin2/unformatted
+unformatted completed with great success
+test bin3/unformatted
+unformatted completed with great success
+test binfast/unformatted
+unformatted completed with great success
+test bin0/arrays
+arrays completed with great success
+test bin1/arrays
+arrays completed with great success
+test bin2/arrays
+arrays completed with great success
+test bin3/arrays
+arrays completed with great success
+test binfast/arrays
+arrays completed with great success
+test bin0/complexmath
+complexmath completed with great success
+test bin1/complexmath
+complexmath completed with great success
+test bin2/complexmath
+complexmath completed with great success
+test bin3/complexmath
+complexmath completed with great success
+test binfast/complexmath
+complexmath completed with great success
+test bin0/recursion
+recursion completed with great success
+test bin1/recursion
+recursion completed with great success
+test bin2/recursion
+recursion completed with great success
+test bin3/recursion
+recursion completed with great success
+test binfast/recursion
+recursion completed with great success
+test bin0/int64bits
+int64bits completed with great success
+test bin1/int64bits
+int64bits completed with great success
+test bin2/int64bits
+int64bits completed with great success
+test bin3/int64bits
+int64bits completed with great success
+test binfast/int64bits
+int64bits completed with great success
+test bin0/characters
+characters completed with great success
+test bin1/characters
+characters completed with great success
+test bin2/characters
+characters completed with great success
+test bin3/characters
+characters completed with great success
+test binfast/characters
+characters completed with great success
+Mon 09/01/2025 12:35:09.49
