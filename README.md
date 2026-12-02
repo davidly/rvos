@@ -593,3 +593,61 @@ Here is the trace listing for tbad.c using rvos -t -i tbad:
     Built for amd64 debug on 29 Dec 23 13:04:12 by msft C++ ver 1939 on windows
 
 
+
+
+## Parallel regression tests
+
+Python 3.9 or newer runs the regression tests on macOS, Linux, and Windows.
+Build the emulator and guest test binaries first using the instructions above.
+From the repository root:
+
+```sh
+python3 runall.py -j 4
+python3 runall.py --only nantst --opt fast -j 4
+python3 runall.py --suite c --no-compare -j 4
+python3 runall.py --list
+```
+
+On Windows use `py -3 runall.py` (or `python runall.py`). Existing `runall.sh`
+and `runall.bat` commands are thin launchers and forward their arguments.
+Python owns the test lists, scheduling, output collection, and baseline comparison;
+there is no separate shell/batch test list. `test_suites.json` defines this
+repository's suites. The identical `runall.py` engine is vendored in each emulator
+repository so normal testing needs no sibling checkout or Python packages.
+
+The default worker count is the smaller of eight and the CPU count. Output is
+collected in the original test order, regardless of completion order. Tests that
+write shared fixtures, enumerate directories, use the terminal, or measure time
+run exclusively between parallel batches. Interactive terminal tests are reported
+as skipped when standard input is not a terminal. A checkout lock prevents two
+runners from modifying the same fixtures simultaneously.
+
+The original transcript filenames and baselines are retained. Each transcript
+also has a `.stderr` companion, and mismatches produce a `.diff`. A JSON results
+report records test status, commands, exit codes, and duration. Date headers and
+line endings are normalized for comparison; program output differences remain
+failures. `--output-dir PATH` places reports outside the checkout. A nonzero
+runner exit status indicates execution failures or baseline differences.
+
+`--only` accepts an application name or test-name glob (quote globs in the shell).
+`--opt` selects optimization levels; both options disable full-suite baseline
+comparison because they produce partial transcripts. Repeat `--suite` to select
+multiple suites; use `--list` to inspect their tests. `--no-compare` checks execution
+without comparing historical output. Missing binaries fail by default;
+`--skip-missing` explicitly reports them as skipped. `--timeout SECONDS` limits
+each process and kills its process tree on expiry; the default is unlimited.
+
+The positional emulator selection is retained, for example `python3 runall.py nested`
+or `python3 runall.py rvos` where supported by the built guest emulators. `native`
+executes test binaries directly on a compatible host. `--emulator PATH` overrides
+the executable, and repeatable `--emulator-arg=-h:200` supplies arguments.
+
+Runner scheduling, ordering, fixtures, failure handling, and timeout behavior can
+be checked without building guest programs:
+
+```sh
+python3 -m unittest discover -s tests -p test_runall.py
+```
+
+The `f_tests/runall.sh` and `f_tests/runall.bat` launchers select the Fortran suite
+through the same root Python runner.

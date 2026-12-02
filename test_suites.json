@@ -1,0 +1,249 @@
+{
+  "default": "rvos",
+  "profiles": {
+    "rvos": {
+      "name": "rvos",
+      "suites": [
+        {
+          "id": "c",
+          "segments": [
+            {
+              "kind": "matrix",
+              "apps": "tcmp t e printint sieve simple tmuldiv tpi ts tarray tbits trw trw2 tmmap tstr tdir fileops ttime tm glob tap tsimplef tphi tf ttt td terrno t_setjmp tex mm tao pis ttypes nantst sleeptm tatomic lenum tregex trename nqueens fopentst termiosf taux",
+              "compilers": [
+                "bin"
+              ],
+              "opts": [
+                "0",
+                "1",
+                "2",
+                "3",
+                "fast"
+              ],
+              "binary": "c_tests/{compiler}{opt}/{app}",
+              "label": "{binary}",
+              "special": false,
+              "phase": 0
+            },
+            {
+              "kind": "matrix",
+              "apps": "an",
+              "compilers": [
+                "bin"
+              ],
+              "opts": [
+                "0",
+                "1",
+                "2",
+                "3",
+                "fast"
+              ],
+              "binary": "c_tests/{compiler}{opt}/{app}",
+              "label": "{binary}",
+              "special": true,
+              "codegen_compilers": [
+                "bin"
+              ],
+              "phase": 2
+            },
+            {
+              "kind": "matrix",
+              "apps": "ba",
+              "compilers": [
+                "bin"
+              ],
+              "opts": [
+                "0",
+                "1",
+                "2",
+                "3",
+                "fast"
+              ],
+              "binary": "c_tests/{compiler}{opt}/{app}",
+              "label": "{binary}",
+              "special": true,
+              "codegen_compilers": [
+                "bin"
+              ],
+              "phase": 2
+            },
+            {
+              "kind": "matrix",
+              "apps": "ff",
+              "compilers": [
+                "bin"
+              ],
+              "opts": [
+                "0",
+                "1",
+                "2",
+                "3",
+                "fast"
+              ],
+              "binary": "c_tests/{compiler}{opt}/{app}",
+              "label": "{binary}",
+              "special": true,
+              "codegen_compilers": [
+                "bin"
+              ],
+              "phase": 2
+            },
+            {
+              "kind": "matrix",
+              "apps": "tgets",
+              "compilers": [
+                "bin"
+              ],
+              "opts": [
+                "0",
+                "1",
+                "2",
+                "3",
+                "fast"
+              ],
+              "binary": "c_tests/{compiler}{opt}/{app}",
+              "label": "{binary}",
+              "special": true,
+              "codegen_compilers": [
+                "bin"
+              ],
+              "phase": 2
+            },
+            {
+              "kind": "matrix",
+              "apps": "targs",
+              "compilers": [
+                "bin"
+              ],
+              "opts": [
+                "0",
+                "1",
+                "2",
+                "3",
+                "fast"
+              ],
+              "binary": "c_tests/{compiler}{opt}/{app}",
+              "label": "{binary}",
+              "special": true,
+              "codegen_compilers": [
+                "bin"
+              ],
+              "phase": 2
+            }
+          ]
+        },
+        {
+          "id": "assembly",
+          "segments": [
+            {
+              "kind": "matrix",
+              "apps": "tins sieve_rv e_rv tttu_rv",
+              "compilers": [
+                ""
+              ],
+              "opts": [
+                ""
+              ],
+              "binary": "c_tests/{app}",
+              "label": "{binary}",
+              "phase": 1
+            }
+          ]
+        },
+        {
+          "id": "rust",
+          "segments": [
+            {
+              "kind": "matrix",
+              "apps": "e ttt fileops ato tap real tphi mysort tmm",
+              "compilers": [
+                "bin"
+              ],
+              "opts": [
+                "0",
+                "1",
+                "2",
+                "3"
+              ],
+              "binary": "rust_tests/{compiler}{opt}/{app}",
+              "label": "{binary}",
+              "special": false,
+              "phase": 3
+            }
+          ]
+        },
+        {
+          "id": "fortran",
+          "cwd": "f_tests",
+          "segments": [
+            {
+              "kind": "matrix",
+              "apps": "primes sieve e ttt mm unformatted arrays complexmath recursion int64bits characters",
+              "compilers": [
+                "bin"
+              ],
+              "opts": [
+                "0",
+                "1",
+                "2",
+                "3",
+                "fast"
+              ],
+              "binary": "{compiler}{opt}/{app}.elf",
+              "label": "test {compiler}{opt}/{app}",
+              "special": false
+            },
+            {
+              "kind": "matrix",
+              "apps": "fenv",
+              "compilers": [
+                "bin"
+              ],
+              "opts": [
+                "0",
+                "1",
+                "2",
+                "3",
+                "fast"
+              ],
+              "binary": "{compiler}{opt}/{app}.elf",
+              "label": "test {compiler}{opt}/{app}",
+              "special": false,
+              "if_source": "f_tests/{app}.f90"
+            }
+          ]
+        }
+      ],
+      "outputs": [
+        {
+          "path": "runall_test.txt",
+          "baseline": "baseline_runall_test.txt",
+          "suites": [
+            "c",
+            "assembly",
+            "rust"
+          ],
+          "whitespace": "exact"
+        },
+        {
+          "path": "f_tests/test_rvos.txt",
+          "baseline": "f_tests/baseline_test_rvos.txt",
+          "suites": [
+            "fortran"
+          ],
+          "whitespace": "collapse"
+        }
+      ],
+      "nested": "bin/rvos",
+      "heap": 200,
+      "aliases": {
+        "rvoscl": {
+          "executable": "rvoscl",
+          "args": [
+            "-h:200"
+          ]
+        }
+      }
+    }
+  }
+}
