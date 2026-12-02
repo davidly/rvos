@@ -597,7 +597,7 @@ Here is the trace listing for tbad.c using rvos -t -i tbad:
 
 ## Parallel regression tests
 
-Python 3.9 or newer runs the regression tests on macOS, Linux, and Windows.
+Python 3.7 or newer runs the regression tests on macOS, Linux, and Windows.
 Build the emulator and guest test binaries first using the instructions above.
 From the repository root:
 
@@ -651,3 +651,48 @@ python3 -m unittest discover -s tests -p test_runall.py
 
 The `f_tests/runall.sh` and `f_tests/runall.bat` launchers select the Fortran suite
 through the same root Python runner.
+
+
+### Cross-built nested emulators
+
+With all sibling emulator checkouts and their cross-compilers installed, build
+all six emulators for all six ISAs from the rvos checkout:
+
+```sh
+python3 tools/build-nested-emulators.py -j 4
+```
+
+The builder writes `<target-repository>/bin/<inner-emulator>`; 32-bit x86 uses
+`x64os/x32bin/<inner-emulator>` alongside the x64 `bin` directory. m68's startup
+and newlib BSP objects are built privately, without replacing test objects.
+`--target m68` or `--inner rvos` restricts the matrix (both are repeatable).
+`--build-dir PATH` retains objects and logs at a chosen location; the default is
+a fresh temporary directory. `NESTED_<TARGET>_CXX` overrides a target compiler,
+for example `NESTED_RVOS_CXX=/usr/bin/riscv64-linux-gnu-g++`.
+
+In the repository whose test suite you want to run, choose the outer emulator:
+
+```sh
+python3 runall.py --outer rvos -j 4
+python3 runall.py rvos --only tcmp --opt 2 --no-compare
+python3 runall.py nested --only tcmp --opt 2 --no-compare
+```
+
+`--outer rvos` and positional `rvos` select the sibling RISC-V host executable
+and its `bin/<this-emulator>` binary, even when this emulator is rvos itself.
+`nested` selects this emulator as the outer host. Omitting an outer/mode retains
+normal execution through the host executable. `--emulator PATH` overrides the
+outer executable while retaining automatic inner-binary selection. Legacy
+suffixed binary locations are fallback options; canonical `bin` builds win.
+For x32 tests use `--variant x32os`; as an outer host, `--outer x32os` selects
+`x64os/x32bin/<inner-emulator>`.
+
+
+For the nested SPARC builds targeting x64/x32, the matrix builder installs static
+libquadmath and its headers under `x64os/toolchains/nested-quadmath-<target>`
+when needed. This requires `curl`, `tar`, and `make`; the first build downloads
+GCC 14.3.0 sources and verifies SHA-256 before extracting the library sources.
+`NESTED_GCC_ARCHIVE` can select an already downloaded archive. Linux ARM64 and
+RISC-V SPARC builds use their native IEEE binary128 `long double` and libm.
+All installed matrix executables are checked for target ISA, bitness, and the
+absence of a dynamic-loader dependency before replacing an existing binary.
