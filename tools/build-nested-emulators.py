@@ -42,7 +42,7 @@ def compiler(base, target):
     override = os.environ.get('NESTED_' + target.upper() + '_CXX')
     if override:
         found = shutil.which(override)
-        path = Path(found or override).expanduser().resolve()
+        path = Path(found or override).expanduser().absolute()  # preserve SDK wrapper argv[0]
     elif defaults[target].is_file(): path = defaults[target]
     else:
         names = {'rvos': 'riscv64-linux-gnu-g++', 'armos': 'aarch64-linux-gnu-g++', 'm68': 'm68k-elf-g++',
@@ -75,7 +75,7 @@ def prepare_quadmath(base, target, cxx, work):
     source = work / 'gcc-14.3.0'
     if not (source / 'gcc/BASE-VER').is_file():
         subprocess.run(['tar', '-xf', str(archive), '-C', str(work),
-                        'gcc-14.3.0/libquadmath', 'gcc-14.3.0/gcc/BASE-VER', 'gcc-14.3.0/include', 'gcc-14.3.0/config', 'gcc-14.3.0/config.guess',
+                        'gcc-14.3.0/libquadmath', 'gcc-14.3.0/gcc/BASE-VER', 'gcc-14.3.0/gcc/doc/include', 'gcc-14.3.0/include', 'gcc-14.3.0/config', 'gcc-14.3.0/config.guess',
                         'gcc-14.3.0/config.sub', 'gcc-14.3.0/config-ml.in', 'gcc-14.3.0/install-sh', 'gcc-14.3.0/ltmain.sh',
                         'gcc-14.3.0/missing', 'gcc-14.3.0/depcomp', 'gcc-14.3.0/compile'], check=True)
     directory = work / ('quadmath-' + target); directory.mkdir(exist_ok=True)
