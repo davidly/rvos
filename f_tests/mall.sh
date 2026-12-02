@@ -1,4 +1,5 @@
 #!/bin/bash
+if [ "$(uname -s)" = Darwin ]; then
 #set -x
 set -e
 script_dir="$(cd -- "$(dirname -- "$0")" && pwd)"
@@ -18,3 +19,8 @@ do
         "$script_dir/mf90.sh" "$arg" "$optflag"
     done
 done
+
+    exit $?
+fi
+script_dir="$(cd -- "$(dirname -- "$0")" && pwd)" || exit 1
+exec "${PYTHON:-python3}" "$script_dir/../tools/build-tests.py" fortran --bits 64 "$@"
