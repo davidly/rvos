@@ -24,6 +24,10 @@ def main():
     parser.add_argument('--bits', choices=['32', '64'], default='64')
     parser.add_argument('--app', help='Build one source basename')
     parser.add_argument('--opt', choices=OPTS, help='Build one optimization level')
+    parser.add_argument('--listings', action='store_true',
+                        default=os.environ.get('BUILD_LISTINGS') == '1',
+                        help='Also write objdump disassembly next to each binary (.txt, off by default; '
+                             'BUILD_LISTINGS=1 also enables it)')
     parser.add_argument('-j', '--jobs', type=int, default=int(os.environ.get('BUILD_JOBS', '6')))
     args = parser.parse_args()
     if args.jobs < 1: parser.error('jobs must be positive')
@@ -58,7 +62,7 @@ def main():
     x86 = name in ('x64os', 'x32os')
     options = [args.opt] if args.opt else (['2'] if args.suite == 'fortran' and x86 else OPTS)
     compilers = ['gcc', 'clang'] if args.suite == 'c' and name != 'rvos' else ['gcc']
-    required = [objdump, cxx if args.suite == 'c' else fort]
+    required = [cxx if args.suite == 'c' else fort] + ([objdump] if args.listings else [])
     if 'clang' in compilers: required.append(Path(clang or '__missing_clang__'))
     for tool in required:
         if not tool.is_file(): parser.error('Missing compiler/tool: ' + str(tool))
@@ -98,7 +102,8 @@ def main():
             if name == 'rvos': command += ['-latomic']
         output.parent.mkdir(parents=True,exist_ok=True)
         run(command)
-        with output.with_suffix('.txt').open('wb') as disassembly: run([objdump,'-d',output],disassembly)
+        if args.listings:
+            with output.with_suffix('.txt').open('wb') as disassembly: run([objdump,'-d',output],disassembly)
         print(f'{name}: {app} -O{opt} ({compiler if args.suite == "c" else "Fortran"})',flush=True)
     tasks = [(app,opt,compiler) for app in apps for opt in options for compiler in compilers]
     with concurrent.futures.ThreadPoolExecutor(max_workers=args.jobs) as pool:
@@ -119,7 +124,8 @@ def main():
             if name=='armos':command+=['-march=armv8-a','-pthread']
             if name=='rvos':command+=['-march=rv64gcv','-mabi=lp64d','-mcmodel=medany','-latomic']
             run(command)
-            with output.with_suffix('.txt').open('wb') as disassembly:run([objdump,'-d',output],disassembly)
+            if args.listings:
+                with output.with_suffix('.txt').open('wb') as disassembly:run([objdump,'-d',output],disassembly)
             print(name+': assembly '+app,flush=True)
     print(f'Built {len(tasks)} {args.suite} test variants for {name}',flush=True)
 

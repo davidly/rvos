@@ -19,7 +19,8 @@ source "$(dirname -- "$0")/../tools/test-toolchain.sh"
 mkdir -p "bin$optlevel"
 
 "$gfortran" -march=rv64gc -mabi=lp64d -O$optlevel $1.f90 -o "bin$optlevel/$1.elf" -static
-"$objdump" -d "bin$optlevel/$1.elf" >"bin$optlevel/$1.txt"
+# Assembly listings (.txt) are off by default; set BUILD_LISTINGS=1 to write them.
+if [ "${BUILD_LISTINGS:-0}" = 1 ]; then "$objdump" -d "bin$optlevel/$1.elf" >"bin$optlevel/$1.txt"; fi
 
 #cp $1.f90 /mnt/c/users/david/onedrive/sparcos/f_tests
 #cp $1.elf /mnt/c/users/david/onedrive/sparcos/f_tests

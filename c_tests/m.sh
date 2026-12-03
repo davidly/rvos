@@ -13,4 +13,5 @@ if [ "$1" = nantst ] && [ "$opt" = fast ]; then fpflags+=(-fno-fast-math); fi
 mkdir -p "bin$opt"
 "$cxx" -x c++ "$1.c" -o "bin$opt/$1" "${fpflags[@]}" -march=rv64gc -mabi=lp64d \
     -latomic -static -fsigned-char -Wno-format -Wno-format-security
-"$objdump" -d "bin$opt/$1" > "bin$opt/$1.txt"
+# Assembly listings (.txt) are off by default; set BUILD_LISTINGS=1 to write them.
+if [ "${BUILD_LISTINGS:-0}" = 1 ]; then "$objdump" -d "bin$opt/$1" > "bin$opt/$1.txt"; fi
