@@ -218,6 +218,7 @@
         {
           "path": "runall_test.txt",
           "baseline": "baseline_runall_test.txt",
+          "linux_baseline": "baseline_runall_test_linux.txt.gz",
           "suites": [
             "c",
             "assembly",
