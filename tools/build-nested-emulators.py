@@ -125,7 +125,7 @@ def build(base, target, inner, cxx, work, quadmath=None):
     directory = work / target / inner; directory.mkdir(parents=True, exist_ok=True)
     logpath = directory / 'build.log'
     binary = directory / inner
-    flags = ['-O2', '-DNDEBUG', '-D' + inner.upper(), '-fno-builtin', '-fsigned-char', '-ffunction-sections', '-fdata-sections']
+    flags = ['-O2', '-DNDEBUG', '-D' + inner.upper(), '-fsigned-char', '-ffunction-sections', '-fdata-sections']
     includes = ['-I' + str(source)]
     if quadmath and inner == 'sparcos': includes += ['-I' + str(quadmath / 'include')]
     files = [source / (shared + '.cxx'), source / (CPUS[inner] + '.cxx')]
