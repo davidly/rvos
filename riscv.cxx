@@ -813,6 +813,23 @@ double do_fdiv( double a, double b )
     return a / b;
 } //do_fdiv
 
+// RISC-V hardware returns the canonical NaN for every arithmetic and conversion result
+// that is a NaN (unlike Arm64/x86, which propagate payloads or use a negative default NaN)
+
+static double canonical_nan_d( double d )
+{
+    return isnan( d ) ? MY_NAN : d;
+} //canonical_nan_d
+
+static float canonical_nan_f( float f )
+{
+    if ( !isnan( f ) )
+        return f;
+    uint32_t bits = 0x7fc00000;
+    memcpy( &f, &bits, sizeof( f ) );
+    return f;
+} //canonical_nan_f
+
 double do_fmin( double a, double b )
 {
     if ( ( 0.0 == a ) && ( 0.0 == b ) )
@@ -2499,9 +2516,9 @@ uint64_t RiscV::run()
                 uint32_t fmt = ( funct7 & 3 );
     
                 if ( 0 == fmt )
-                    set_freg_float( rd, fmaf( get_freg_float( rs1 ), get_freg_float( rs2 ), get_freg_float( rs3 ) ) ); // fmadd.s frd, frs1, frs2, frs3
+                    set_freg_float( rd, canonical_nan_f( fmaf( get_freg_float( rs1 ), get_freg_float( rs2 ), get_freg_float( rs3 ) ) ) ); // fmadd.s frd, frs1, frs2, frs3
                 else if ( 1 == fmt )
-                    fregs[ rd ].d = fma( fregs[ rs1 ].d, fregs[ rs2 ].d, fregs[ rs3 ].d ); // fmadd.d frd, frs1, frs2, frs3
+                    fregs[ rd ].d = canonical_nan_d( fma( fregs[ rs1 ].d, fregs[ rs2 ].d, fregs[ rs3 ].d ) ); // fmadd.d frd, frs1, frs2, frs3
                 else
                     unhandled();
                 break;
@@ -2515,9 +2532,9 @@ uint64_t RiscV::run()
                 uint32_t fmt = ( funct7 & 3 );
     
                 if ( 0 == fmt )
-                    set_freg_float( rd, fmaf( get_freg_float( rs1 ), get_freg_float( rs2 ), -get_freg_float( rs3 ) ) ); // fmsub.s frd, frs1, frs2, frs3
+                    set_freg_float( rd, canonical_nan_f( fmaf( get_freg_float( rs1 ), get_freg_float( rs2 ), -get_freg_float( rs3 ) ) ) ); // fmsub.s frd, frs1, frs2, frs3
                 else if ( 1 == fmt )
-                    fregs[ rd ].d = fma( fregs[ rs1 ].d, fregs[ rs2 ].d, -fregs[ rs3 ].d ); // fmsub.d frd, frs1, frs2, frs3
+                    fregs[ rd ].d = canonical_nan_d( fma( fregs[ rs1 ].d, fregs[ rs2 ].d, -fregs[ rs3 ].d ) ); // fmsub.d frd, frs1, frs2, frs3
                 else
                     unhandled();
                 break;
@@ -2531,9 +2548,9 @@ uint64_t RiscV::run()
                 uint32_t fmt = ( funct7 & 3 );
     
                 if ( 0 == fmt )
-                    set_freg_float( rd, fmaf( -get_freg_float( rs1 ), get_freg_float( rs2 ), get_freg_float( rs3 ) ) ); // fnmsub.s frd, frs1, frs2, frs3
+                    set_freg_float( rd, canonical_nan_f( fmaf( -get_freg_float( rs1 ), get_freg_float( rs2 ), get_freg_float( rs3 ) ) ) ); // fnmsub.s frd, frs1, frs2, frs3
                 else if ( 1 == fmt )
-                    fregs[ rd ].d = fma( -fregs[ rs1 ].d, fregs[ rs2 ].d, fregs[ rs3 ].d ); // fnmsub.d frd, frs1, frs2, frs3
+                    fregs[ rd ].d = canonical_nan_d( fma( -fregs[ rs1 ].d, fregs[ rs2 ].d, fregs[ rs3 ].d ) ); // fnmsub.d frd, frs1, frs2, frs3
                 else
                     unhandled();
                 break;
@@ -2547,9 +2564,9 @@ uint64_t RiscV::run()
                 uint32_t fmt = ( funct7 & 3 );
     
                 if ( 0 == fmt )
-                    set_freg_float( rd, fmaf( -get_freg_float( rs1 ), get_freg_float( rs2 ), -get_freg_float( rs3 ) ) ); // fnmadd.s frd, frs1, frs2, frs3
+                    set_freg_float( rd, canonical_nan_f( fmaf( -get_freg_float( rs1 ), get_freg_float( rs2 ), -get_freg_float( rs3 ) ) ) ); // fnmadd.s frd, frs1, frs2, frs3
                 else if ( 1 == fmt )
-                    fregs[ rd ].d = fma( -fregs[ rs1 ].d, fregs[ rs2 ].d, -fregs[ rs3 ].d ); // fnmadd.d frd, frs1, frs2, frs3
+                    fregs[ rd ].d = canonical_nan_d( fma( -fregs[ rs1 ].d, fregs[ rs2 ].d, -fregs[ rs3 ].d ) ); // fnmadd.d frd, frs1, frs2, frs3
                 else
                     unhandled();
                 break;
@@ -2624,14 +2641,14 @@ uint64_t RiscV::run()
                 else if ( 0x20 == funct7 )
                 {
                     if ( 1 == rs2 )
-                        set_freg_float( rd, (float) fregs[ rs1 ].d ); // fcvt.s.d rd, rs1
+                        set_freg_float( rd, canonical_nan_f( (float) fregs[ rs1 ].d ) ); // fcvt.s.d rd, rs1
                     else
                         unhandled();
                 }                
                 else if ( 0x21 == funct7 )
                 {
                     if ( 0 == rs2 )
-                        fregs[ rd ].d = get_freg_float( rs1 ); // fcvt.d.s rd, rs1
+                        fregs[ rd ].d = canonical_nan_d( get_freg_float( rs1 ) ); // fcvt.d.s rd, rs1
                     else
                         unhandled();
                 }     
