@@ -167,6 +167,46 @@ double round_ties_to_max_magnitude( double x )
     return rounded;
 } //round_ties_to_max_magnitide
 
+// fflags invalid-operation (NV) support. Signaling NaN checks look at the raw bits because
+// converting a float to a double quiets a signaling NaN on every host.
+
+static const uint8_t fflag_NV = 0x10;
+
+static bool is_snan( double d )
+{
+    uint64_t bits;
+    memcpy( &bits, &d, sizeof( bits ) );
+    return ( 0x7ff0000000000000 == ( bits & 0x7ff0000000000000 ) ) && ( 0 == ( bits & 0x0008000000000000 ) ) && ( 0 != ( bits & 0x0007ffffffffffff ) );
+} //is_snan
+
+static bool is_snan( float f )
+{
+    uint32_t bits;
+    memcpy( &bits, &f, sizeof( bits ) );
+    return ( 0x7f800000 == ( bits & 0x7f800000 ) ) && ( 0 == ( bits & 0x00400000 ) ) && ( 0 != ( bits & 0x003fffff ) );
+} //is_snan
+
+// Called when an arithmetic result is a NaN. NV is raised when an input is a signaling NaN or when the
+// operation itself is invalid (no input is a NaN, as with inf - inf, 0 * inf, 0 / 0, or sqrt of a negative).
+
+template <typename T> static bool nan_result_invalid( T a )
+{
+    return is_snan( a ) || !isnan( a );
+} //nan_result_invalid
+
+template <typename T> static bool nan_result_invalid( T a, T b )
+{
+    return is_snan( a ) || is_snan( b ) || ( !isnan( a ) && !isnan( b ) );
+} //nan_result_invalid
+
+template <typename T> static bool fma_nan_result_invalid( T a, T b, T c )
+{
+    // inf * 0 raises NV even when the addend is a quiet NaN
+    if ( ( isinf( a ) && ( 0 == b ) ) || ( ( 0 == a ) && isinf( b ) ) )
+        return true;
+    return is_snan( a ) || is_snan( b ) || is_snan( c ) || ( !isnan( a ) && !isnan( b ) && !isnan( c ) );
+} //fma_nan_result_invalid
+
 double round_double_from_double( double d, uint64_t rm )
 {
     if ( isnan( d ) || isinf( d ) )
@@ -192,23 +232,35 @@ double round_double_from_double( double d, uint64_t rm )
     return round_ties_to_max_magnitude( d );
 } //round_double_from_double
 
-template <typename T> T round_int_from_double( double d, uint64_t rm ) // works for both signed and unsigned integer types
+template <typename T> T round_int_from_double( double d, uint64_t rm, uint8_t & fflags ) // works for both signed and unsigned integer types
 {
     static_assert(std::is_integral<T>::value, "Type must be an integral type.");
 
     d = round_double_from_double( d, rm );
 
     if ( isnan( d ) )
+    {
+        fflags |= fflag_NV;
         return std::numeric_limits<T>::max();
+    }
 
-    if ( isinf( d ) )
-        return signbit( d ) ? std::numeric_limits<T>::min() : std::numeric_limits<T>::max();
+    // the rounded value is valid in [ -2^digits, 2^digits ) for signed types and [ 0, 2^digits ) for unsigned.
+    // out-of-range values (including infinities) saturate and raise NV.
 
-    if ( d >= (double) std::numeric_limits<T>::max() )
+    const double limit = ldexp( 1.0, std::numeric_limits<T>::digits );
+    const double lower = std::numeric_limits<T>::is_signed ? -limit : 0.0;
+
+    if ( d >= limit )
+    {
+        fflags |= fflag_NV;
         return std::numeric_limits<T>::max();
+    }
 
-    if ( d < (double) std::numeric_limits<T>::min() )
+    if ( d < lower )
+    {
+        fflags |= fflag_NV;
         return std::numeric_limits<T>::min();
+    }
 
     return (T) d;
 } //round_int_from_double
@@ -829,6 +881,48 @@ static float canonical_nan_f( float f )
     memcpy( &f, &bits, sizeof( f ) );
     return f;
 } //canonical_nan_f
+
+static float do_fma_s( float a, float b, float c, uint8_t & fflags )
+{
+    float result = fmaf( a, b, c );
+    if ( isnan( result ) )
+    {
+        if ( fma_nan_result_invalid( a, b, c ) )
+            fflags |= fflag_NV;
+        return canonical_nan_f( result );
+    }
+    return result;
+} //do_fma_s
+
+static double do_fma_d( double a, double b, double c, uint8_t & fflags )
+{
+    double result = fma( a, b, c );
+    if ( isnan( result ) )
+    {
+        if ( fma_nan_result_invalid( a, b, c ) )
+            fflags |= fflag_NV;
+        return MY_NAN;
+    }
+    return result;
+} //do_fma_d
+
+// add, sub, mul, and div. single-precision math is done in double then narrowed.
+
+static float arith_s( double ( * op )( double, double ), float a, float b, uint8_t & fflags )
+{
+    float result = (float) op( a, b );
+    if ( isnan( result ) && nan_result_invalid( a, b ) )
+        fflags |= fflag_NV;
+    return result;
+} //arith_s
+
+static double arith_d( double ( * op )( double, double ), double a, double b, uint8_t & fflags )
+{
+    double result = op( a, b );
+    if ( isnan( result ) && nan_result_invalid( a, b ) )
+        fflags |= fflag_NV;
+    return result;
+} //arith_d
 
 double do_fmin( double a, double b )
 {
@@ -2516,9 +2610,9 @@ uint64_t RiscV::run()
                 uint32_t fmt = ( funct7 & 3 );
     
                 if ( 0 == fmt )
-                    set_freg_float( rd, canonical_nan_f( fmaf( get_freg_float( rs1 ), get_freg_float( rs2 ), get_freg_float( rs3 ) ) ) ); // fmadd.s frd, frs1, frs2, frs3
+                    set_freg_float( rd, do_fma_s( get_freg_float( rs1 ), get_freg_float( rs2 ), get_freg_float( rs3 ), csr_fflags ) ); // fmadd.s frd, frs1, frs2, frs3
                 else if ( 1 == fmt )
-                    fregs[ rd ].d = canonical_nan_d( fma( fregs[ rs1 ].d, fregs[ rs2 ].d, fregs[ rs3 ].d ) ); // fmadd.d frd, frs1, frs2, frs3
+                    fregs[ rd ].d = do_fma_d( fregs[ rs1 ].d, fregs[ rs2 ].d, fregs[ rs3 ].d, csr_fflags ); // fmadd.d frd, frs1, frs2, frs3
                 else
                     unhandled();
                 break;
@@ -2532,9 +2626,9 @@ uint64_t RiscV::run()
                 uint32_t fmt = ( funct7 & 3 );
     
                 if ( 0 == fmt )
-                    set_freg_float( rd, canonical_nan_f( fmaf( get_freg_float( rs1 ), get_freg_float( rs2 ), -get_freg_float( rs3 ) ) ) ); // fmsub.s frd, frs1, frs2, frs3
+                    set_freg_float( rd, do_fma_s( get_freg_float( rs1 ), get_freg_float( rs2 ), -get_freg_float( rs3 ), csr_fflags ) ); // fmsub.s frd, frs1, frs2, frs3
                 else if ( 1 == fmt )
-                    fregs[ rd ].d = canonical_nan_d( fma( fregs[ rs1 ].d, fregs[ rs2 ].d, -fregs[ rs3 ].d ) ); // fmsub.d frd, frs1, frs2, frs3
+                    fregs[ rd ].d = do_fma_d( fregs[ rs1 ].d, fregs[ rs2 ].d, -fregs[ rs3 ].d, csr_fflags ); // fmsub.d frd, frs1, frs2, frs3
                 else
                     unhandled();
                 break;
@@ -2548,9 +2642,9 @@ uint64_t RiscV::run()
                 uint32_t fmt = ( funct7 & 3 );
     
                 if ( 0 == fmt )
-                    set_freg_float( rd, canonical_nan_f( fmaf( -get_freg_float( rs1 ), get_freg_float( rs2 ), get_freg_float( rs3 ) ) ) ); // fnmsub.s frd, frs1, frs2, frs3
+                    set_freg_float( rd, do_fma_s( -get_freg_float( rs1 ), get_freg_float( rs2 ), get_freg_float( rs3 ), csr_fflags ) ); // fnmsub.s frd, frs1, frs2, frs3
                 else if ( 1 == fmt )
-                    fregs[ rd ].d = canonical_nan_d( fma( -fregs[ rs1 ].d, fregs[ rs2 ].d, fregs[ rs3 ].d ) ); // fnmsub.d frd, frs1, frs2, frs3
+                    fregs[ rd ].d = do_fma_d( -fregs[ rs1 ].d, fregs[ rs2 ].d, fregs[ rs3 ].d, csr_fflags ); // fnmsub.d frd, frs1, frs2, frs3
                 else
                     unhandled();
                 break;
@@ -2564,9 +2658,9 @@ uint64_t RiscV::run()
                 uint32_t fmt = ( funct7 & 3 );
     
                 if ( 0 == fmt )
-                    set_freg_float( rd, canonical_nan_f( fmaf( -get_freg_float( rs1 ), get_freg_float( rs2 ), -get_freg_float( rs3 ) ) ) ); // fnmadd.s frd, frs1, frs2, frs3
+                    set_freg_float( rd, do_fma_s( -get_freg_float( rs1 ), get_freg_float( rs2 ), -get_freg_float( rs3 ), csr_fflags ) ); // fnmadd.s frd, frs1, frs2, frs3
                 else if ( 1 == fmt )
-                    fregs[ rd ].d = canonical_nan_d( fma( -fregs[ rs1 ].d, fregs[ rs2 ].d, -fregs[ rs3 ].d ) ); // fnmadd.d frd, frs1, frs2, frs3
+                    fregs[ rd ].d = do_fma_d( -fregs[ rs1 ].d, fregs[ rs2 ].d, -fregs[ rs3 ].d, csr_fflags ); // fnmadd.d frd, frs1, frs2, frs3
                 else
                     unhandled();
                 break;
@@ -2577,21 +2671,21 @@ uint64_t RiscV::run()
                 decode_R();
     
                 if ( 0 == funct7 )
-                    set_freg_float( rd, (float) do_fadd( get_freg_float( rs1 ), get_freg_float( rs2 ) ) ); // fadd.s frd, frs1, frs2
+                    set_freg_float( rd, arith_s( do_fadd, get_freg_float( rs1 ), get_freg_float( rs2 ), csr_fflags ) ); // fadd.s frd, frs1, frs2
                 else if ( 1 == funct7 )
-                    fregs[ rd ].d = do_fadd( fregs[ rs1 ].d, fregs[ rs2 ].d ); // fadd.d frd, frs1, frs2
+                    fregs[ rd ].d = arith_d( do_fadd, fregs[ rs1 ].d, fregs[ rs2 ].d, csr_fflags ); // fadd.d frd, frs1, frs2
                 else if ( 4 == funct7 )
-                    set_freg_float( rd, (float) do_fsub( get_freg_float( rs1 ), get_freg_float( rs2 ) ) ); // fsub.s frd, frs1, frs2
+                    set_freg_float( rd, arith_s( do_fsub, get_freg_float( rs1 ), get_freg_float( rs2 ), csr_fflags ) ); // fsub.s frd, frs1, frs2
                 else if ( 5 == funct7 )
-                    fregs[ rd ].d = do_fsub( fregs[ rs1 ].d, fregs[ rs2 ].d ); // fsub.d frd, frs1, frs2
+                    fregs[ rd ].d = arith_d( do_fsub, fregs[ rs1 ].d, fregs[ rs2 ].d, csr_fflags ); // fsub.d frd, frs1, frs2
                 else if ( 8 == funct7 )
-                    set_freg_float( rd, (float) do_fmul( get_freg_float( rs1 ), get_freg_float( rs2 ) ) ); // fmul.s frd, frs1, frs2
+                    set_freg_float( rd, arith_s( do_fmul, get_freg_float( rs1 ), get_freg_float( rs2 ), csr_fflags ) ); // fmul.s frd, frs1, frs2
                 else if ( 9 == funct7 )
-                    fregs[ rd ].d = do_fmul( fregs[ rs1 ].d, fregs[ rs2 ].d ); // fmul.d frd, frs1, frs2
+                    fregs[ rd ].d = arith_d( do_fmul, fregs[ rs1 ].d, fregs[ rs2 ].d, csr_fflags ); // fmul.d frd, frs1, frs2
                 else if ( 0xc == funct7 )
-                    set_freg_float( rd, (float) do_fdiv( get_freg_float( rs1 ), get_freg_float( rs2 ) ) ); // fdiv.s frd, frs1, frs2
+                    set_freg_float( rd, arith_s( do_fdiv, get_freg_float( rs1 ), get_freg_float( rs2 ), csr_fflags ) ); // fdiv.s frd, frs1, frs2
                 else if ( 0xd == funct7 )
-                    fregs[ rd ].d = do_fdiv( fregs[ rs1 ].d, fregs[ rs2 ].d ); // fdiv.d frd, frs1, frs2
+                    fregs[ rd ].d = arith_d( do_fdiv, fregs[ rs1 ].d, fregs[ rs2 ].d, csr_fflags ); // fdiv.d frd, frs1, frs2
                 else if ( 0x10 == funct7 )
                 {
                     if ( 0 == funct3 ) // put rs1's absolute value in rd and use rs2's sign bit
@@ -2622,6 +2716,9 @@ uint64_t RiscV::run()
                 }
                 else if ( 0x14 == funct7 )
                 {
+                    if ( is_snan( get_freg_float( rs1 ) ) || is_snan( get_freg_float( rs2 ) ) )
+                        csr_fflags |= fflag_NV;
+
                     if ( 0 == funct3 )
                         set_freg_float( rd, (float) do_fmin( get_freg_float( rs1 ), get_freg_float( rs2 ) ) ); // fmin.s rd, rs1, rs2
                     else if ( 1 == funct3 )
@@ -2631,6 +2728,9 @@ uint64_t RiscV::run()
                 }
                 else if ( 0x15 == funct7 )
                 {
+                    if ( is_snan( fregs[ rs1 ].d ) || is_snan( fregs[ rs2 ].d ) )
+                        csr_fflags |= fflag_NV;
+
                     if ( 0 == funct3 )
                         fregs[ rd ].d = do_fmin( fregs[ rs1 ].d, fregs[ rs2 ].d ); // fmin.d rd, rs1, rs2
                     else if ( 1 == funct3 )
@@ -2641,14 +2741,22 @@ uint64_t RiscV::run()
                 else if ( 0x20 == funct7 )
                 {
                     if ( 1 == rs2 )
+                    {
+                        if ( is_snan( fregs[ rs1 ].d ) )
+                            csr_fflags |= fflag_NV;
                         set_freg_float( rd, canonical_nan_f( (float) fregs[ rs1 ].d ) ); // fcvt.s.d rd, rs1
+                    }
                     else
                         unhandled();
                 }                
                 else if ( 0x21 == funct7 )
                 {
                     if ( 0 == rs2 )
+                    {
+                        if ( is_snan( get_freg_float( rs1 ) ) )
+                            csr_fflags |= fflag_NV;
                         fregs[ rd ].d = canonical_nan_d( get_freg_float( rs1 ) ); // fcvt.d.s rd, rs1
+                    }
                     else
                         unhandled();
                 }     
@@ -2658,7 +2766,11 @@ uint64_t RiscV::run()
                     {
                         float result = sqrtf( get_freg_float( rs1 ) ); // fsqrt.s frd, frs1
                         if ( isnan( result ) )
-                            result = (float) MY_NAN; // RISC-V hardware sets positive NAN while some C implementations set -NAN
+                        {
+                            if ( nan_result_invalid( get_freg_float( rs1 ) ) )
+                                csr_fflags |= fflag_NV;
+                            result = (float) MY_NAN;
+                        } // RISC-V hardware sets positive NAN while some C implementations set -NAN
                         set_freg_float( rd, result );
                     }
                     else
@@ -2668,9 +2780,14 @@ uint64_t RiscV::run()
                 {
                     if ( 0 == rs2 )
                     {
-                        fregs[ rd ].d = sqrt( fregs[ rs1 ].d ); // fsqrt.d rd, rs1
-                        if ( isnan( fregs[ rd ].d ) )
-                            fregs[ rd ].d = MY_NAN; // RISC-V hardware sets positive NAN while some C implementations set -NAN
+                        double result = sqrt( fregs[ rs1 ].d ); // fsqrt.d rd, rs1
+                        if ( isnan( result ) )
+                        {
+                            if ( nan_result_invalid( fregs[ rs1 ].d ) )
+                                csr_fflags |= fflag_NV;
+                            result = MY_NAN;
+                        }
+                        fregs[ rd ].d = result; // RISC-V hardware sets positive NAN while some C implementations set -NAN
                     }
                     else
                         unhandled();
@@ -2679,63 +2796,87 @@ uint64_t RiscV::run()
                 {
                     if ( funct3 > 2 )
                         unhandled();
+
+                    float a = get_freg_float( rs1 );
+                    float b = get_freg_float( rs2 );
+
+                    // feq raises NV only for signaling NaNs. flt and fle raise it for any NaN.
+                    if ( isnan( a ) || isnan( b ) )
+                        if ( ( 2 != funct3 ) || is_snan( a ) || is_snan( b ) )
+                            csr_fflags |= fflag_NV;
+
                     if ( 0 == rd )
                         break;
 
                     if ( 0 == funct3 )
-                        regs[ rd ] = ( get_freg_float( rs1 ) <= get_freg_float( rs2 ) ); // fle.s rd, frs1, frs2
+                        regs[ rd ] = ( a <= b ); // fle.s rd, frs1, frs2
                     else if ( 1 == funct3 )
-                        regs[ rd ] = ( get_freg_float( rs1 ) < get_freg_float( rs2 ) ); // flt.s rd, frs1, frs2
+                        regs[ rd ] = ( a < b ); // flt.s rd, frs1, frs2
                     else // if ( 2 == funct3 )
-                        regs[ rd ] = ( get_freg_float( rs1 ) == get_freg_float( rs2 ) ); // feq.s rd, frs1, frs2
+                        regs[ rd ] = ( a == b ); // feq.s rd, frs1, frs2
                 }
                 else if ( 0x51 == funct7 )
                 {
                     if ( funct3 > 2 )
                         unhandled();
+
+                    double a = fregs[ rs1 ].d;
+                    double b = fregs[ rs2 ].d;
+
+                    // feq raises NV only for signaling NaNs. flt and fle raise it for any NaN.
+                    if ( isnan( a ) || isnan( b ) )
+                        if ( ( 2 != funct3 ) || is_snan( a ) || is_snan( b ) )
+                            csr_fflags |= fflag_NV;
+
                     if ( 0 == rd )
                         break;
 
                     if ( 0 == funct3 )
-                        regs[ rd ] = ( fregs[ rs1 ].d <= fregs[ rs2 ].d ); // fle.d rd, frs1, frs2
+                        regs[ rd ] = ( a <= b ); // fle.d rd, frs1, frs2
                     else if ( 1 == funct3 )
-                        regs[ rd ] = ( fregs[ rs1 ].d < fregs[ rs2 ].d ); // flt.d rd, frs1, frs2
-                    else if ( 2 == funct3 )
-                        regs[ rd ] = ( fregs[ rs1 ].d == fregs[ rs2 ].d ); // feq.d rd, frs1, frs2
+                        regs[ rd ] = ( a < b ); // flt.d rd, frs1, frs2
+                    else // if ( 2 == funct3 )
+                        regs[ rd ] = ( a == b ); // feq.d rd, frs1, frs2
                 }            
                 else if ( 0x60 == funct7 )
                 {
                     if ( rs2 > 3 )
                         unhandled();
-                    if ( 0 == rd )
-                        break;
 
+                    // compute even when rd is x0 so fflags is updated
                     uint64_t rm = ( 7 == funct3 ) ? csr_frm : funct3;
+                    uint64_t result;
                     if ( 0 == rs2 )
-                        regs[ rd ] = round_int_from_double<int32_t>( get_freg_float( rs1 ), rm ); // fcvt.w.s rd, frs1
+                        result = round_int_from_double<int32_t>( get_freg_float( rs1 ), rm, csr_fflags ); // fcvt.w.s rd, frs1
                     else if ( 1 == rs2 )
-                        regs[ rd ] = (int32_t) round_int_from_double<uint32_t>( get_freg_float( rs1 ), rm ); // fcvt.wu.s rd, frs1
+                        result = (int32_t) round_int_from_double<uint32_t>( get_freg_float( rs1 ), rm, csr_fflags ); // fcvt.wu.s rd, frs1
                     else if ( 2 == rs2 )
-                        regs[ rd ] = round_int_from_double<int64_t>( get_freg_float( rs1 ), rm ); // fcvt.l.s rd, frs1
+                        result = round_int_from_double<int64_t>( get_freg_float( rs1 ), rm, csr_fflags ); // fcvt.l.s rd, frs1
                     else // if ( 3 == rs2 )
-                        regs[ rd ] = round_int_from_double<uint64_t>( get_freg_float( rs1 ), rm ); // fcvt.lu.s rd, frs1
+                        result = round_int_from_double<uint64_t>( get_freg_float( rs1 ), rm, csr_fflags ); // fcvt.lu.s rd, frs1
+
+                    if ( 0 != rd )
+                        regs[ rd ] = result;
                 }
                 else if ( 0x61 == funct7 )
                 {
                     if ( rs2 > 3 )
                         unhandled();
-                    if ( 0 == rd )
-                        break;
 
+                    // compute even when rd is x0 so fflags is updated
                     uint64_t rm = ( 7 == funct3 ) ? csr_frm : funct3;
+                    uint64_t result;
                     if ( 0 == rs2 )
-                        regs[ rd ] = round_int_from_double<int32_t>( fregs[ rs1 ].d, rm ); // fcvt.w.d rd, frs1
+                        result = round_int_from_double<int32_t>( fregs[ rs1 ].d, rm, csr_fflags ); // fcvt.w.d rd, frs1
                     else if ( 1 == rs2 )
-                        regs[ rd ] = (int32_t) round_int_from_double<uint32_t>( fregs[ rs1 ].d, rm ); // fcvt.wu.d rd, frs1
+                        result = (int32_t) round_int_from_double<uint32_t>( fregs[ rs1 ].d, rm, csr_fflags ); // fcvt.wu.d rd, frs1
                     else if ( 2 == rs2 )
-                        regs[ rd ] = round_int_from_double<int64_t>( fregs[ rs1 ].d, rm ); // fcvt.l.d rd, frs1
+                        result = round_int_from_double<int64_t>( fregs[ rs1 ].d, rm, csr_fflags ); // fcvt.l.d rd, frs1
                     else // if ( 3 == rs2 )
-                        regs[ rd ] = round_int_from_double<uint64_t>( fregs[ rs1 ].d, rm ); // fcvt.lu.d rd, frs1
+                        result = round_int_from_double<uint64_t>( fregs[ rs1 ].d, rm, csr_fflags ); // fcvt.lu.d rd, frs1
+
+                    if ( 0 != rd )
+                        regs[ rd ] = result;
                 }
                 else if ( 0x68 == funct7 )
                 {

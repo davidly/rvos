@@ -137,7 +137,7 @@
           "segments": [
             {
               "kind": "matrix",
-              "apps": "tins sieve_rv e_rv tttu_rv",
+              "apps": "tins sieve_rv e_rv tttu_rv tfpnan_rv",
               "compilers": [
                 ""
               ],

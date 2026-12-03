@@ -15,7 +15,7 @@ for arg in tcmp t e printint sieve simple tmuldiv tpi ts tarray tbits trw trw2 t
     for pid in "${pids[@]}"; do wait "$pid" || status=1; done
     [ "$status" -eq 0 ] || exit "$status"
 done
-for arg in tins tttu_rv e_rv sieve_rv; do
+for arg in tins tttu_rv e_rv sieve_rv tfpnan_rv; do
     echo "$arg"
     "$script_dir/ma.sh" "$arg"
 done
