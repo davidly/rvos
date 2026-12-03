@@ -11,3 +11,11 @@ gcc="$toolchain-gcc"
 cxx="$toolchain-g++"
 gfortran="$toolchain-gfortran"
 objdump="$toolchain-objdump"
+# Without the bundled cross toolchain, riscv64 Linux uses its native compilers.
+if [ "$(uname -s)" = Linux ] && [ "$(uname -m)" = riscv64 ] && \
+   [ -z "${RISCV_TOOLCHAIN_PREFIX:-}" ] && [ ! -x "$gcc" ]; then
+    gcc=$(command -v gcc || echo gcc)
+    cxx=$(command -v g++ || echo g++)
+    gfortran=$(command -v gfortran || echo gfortran)
+    objdump=$(command -v objdump || echo objdump)
+fi

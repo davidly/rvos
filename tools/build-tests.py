@@ -8,6 +8,7 @@ import argparse
 import concurrent.futures
 import json
 import os
+import platform
 from pathlib import Path
 import shutil
 import subprocess
@@ -38,10 +39,18 @@ def main():
     overrides = {'armos':'ARMOS_TOOLCHAIN', 'rvos':'RVOS_TOOLCHAIN', 'x64os':'X64OS_TOOLCHAIN', 'x32os':'X32OS_TOOLCHAIN'}
     prefix = Path(os.environ.get(overrides[name], str(ROOT / 'toolchains' / (target + '-' + host))))
     exe = '.exe' if os.name == 'nt' else ''
-    gcc = prefix / 'bin' / (target + '-gcc' + exe)
-    cxx = prefix / 'bin' / (target + '-g++' + exe)
-    fort = prefix / 'bin' / (target + '-gfortran' + exe)
-    objdump = prefix / 'bin' / (target + '-objdump' + exe)
+    # Without the bundled cross toolchain, a Linux host whose CPU matches the
+    # target (e.g. riscv64 Linux for rvos) builds with its native compilers.
+    native_machine = {'armos': 'aarch64', 'rvos': 'riscv64', 'x64os': 'x86_64'}.get(name)
+    native = (os.name != 'nt' and overrides[name] not in os.environ and not prefix.is_dir()
+              and native_machine is not None and platform.machine() == native_machine)
+    def tool(tool_name):
+        if native: return Path(shutil.which(tool_name) or tool_name)
+        return prefix / 'bin' / (target + '-' + tool_name + exe)
+    gcc = tool('gcc')
+    cxx = tool('g++')
+    fort = tool('gfortran')
+    objdump = tool('objdump')
     clang = os.environ.get('CLANGXX') or shutil.which('clang++')
     if not clang and os.name == 'nt':
         clang = str(Path(os.environ.get('ProgramFiles', r'C:\Program Files')) / 'LLVM/bin/clang++.exe')
@@ -84,10 +93,10 @@ def main():
             folder = ('x32' if name == 'x32os' else '') + ('clangbin' if compiler == 'clang' else 'bin') + opt
             output = cwd / folder / app
             command = [clang if compiler == 'clang' else cxx]
-            if compiler == 'clang':
+            if compiler == 'clang' and not native:
                 command += ['--target='+target, '--sysroot='+str(prefix/target/'sysroot'),
-                            '--gcc-toolchain='+str(prefix), '--ld-path='+str(prefix/'bin'/(target+'-ld'+exe)),
-                            '-Wno-implicit-const-int-float-conversion']
+                            '--gcc-toolchain='+str(prefix), '--ld-path='+str(prefix/'bin'/(target+'-ld'+exe))]
+            if compiler == 'clang': command += ['-Wno-implicit-const-int-float-conversion']
             command += ['-x','c++','-O'+opt,'-static','-fsigned-char','-Wno-format','-Wno-format-security',
                         '-ffunction-sections','-fdata-sections','-Wl,--gc-sections','-std=c++14']
             if app == 'nantst' and opt == 'fast': command += ['-fno-fast-math']
