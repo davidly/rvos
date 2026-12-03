@@ -110,8 +110,8 @@ struct RiscV
 
     const char * reg_name( uint64_t reg );
     const char * freg_name( uint64_t reg );
-    float get_freg_float( uint32_t reg ) const;
-    void set_freg_float( uint32_t reg, float value );
+    float get_freg_float( uint64_t reg ) const;
+    void set_freg_float( uint64_t reg, float value );
 
     union floating
     {

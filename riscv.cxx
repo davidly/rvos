@@ -248,7 +248,7 @@ const char * RiscV::freg_name( uint64_t reg )
     return fregister_names[ reg ];
 } //freg_name
 
-float RiscV::get_freg_float( uint32_t reg ) const
+float RiscV::get_freg_float( uint64_t reg ) const
 {
     uint32_t bits = 0x7fc00000; // canonical quiet NaN for an invalid NaN box
     if ( UINT32_MAX == (uint32_t) ( fregs[ reg ].u >> 32 ) )
@@ -258,7 +258,7 @@ float RiscV::get_freg_float( uint32_t reg ) const
     return result;
 } //get_freg_float
 
-void RiscV::set_freg_float( uint32_t reg, float value )
+void RiscV::set_freg_float( uint64_t reg, float value )
 {
     uint32_t bits;
     memcpy( &bits, &value, sizeof( bits ) );
@@ -2457,7 +2457,7 @@ uint64_t RiscV::run()
                         if ( 0 == val2 )
                             regs[ rd ] = UINT64_MAX;
                         else if ( INT32_MIN == val1 && -1 == val2 )
-                            regs[ rd ] = (int64_t) INT32_MIN;
+                            regs[ rd ] = static_cast<uint64_t>( INT32_MIN );
                         else
                             regs[ rd ] = (int64_t) ( val1 / val2 ); // divw rd, rs1, rs2
                     }
