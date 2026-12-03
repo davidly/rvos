@@ -36332,6 +36332,8 @@ starting...
 6493 moves
 1 milliseconds
 1 iterations
+c_tests/tfpnan_rv
+fp nan and fflags.NV test passed
 c_tests/bin0/an david lee
 a delve id
 a delved i
