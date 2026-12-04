@@ -5,6 +5,13 @@
 # Uses libc printf so the expected values can also be validated on real RISC-V hardware.
 
 .section .rodata
+  nativeMachine: .asciz "riscv64"
+  cpuInfoPath:   .asciz "/proc/cpuinfo"
+  c910Name:      .asciz "thead,c910"
+  boardModel:    .asciz "/proc/device-tree/model"
+  lpi4aName:     .asciz "Lichee Pi 4A"
+  readMode:      .asciz "r"
+
   passString:
    .string "fp nan and fflags.NV test passed\n"
 
@@ -82,6 +89,8 @@ main:
     sd       ra, 16(sp)
     sd       s1, 24(sp)
     li       s1, 0
+    call     fmin_expected_bits
+    sw       a0, 0(sp)
 
     # arithmetic with a quiet NaN input: canonical result, no NV
     fsflags  zero
@@ -213,12 +222,15 @@ main:
     fle.d    zero, fa0, fa1                  # NV
     EXPECT_NV 1                              # 34
 
-    # fmin/fmax return the non-NaN operand; NV only for a signaling NaN
+    # With a signaling NaN, C910 uses the older minNum result; both set NV.
     fsflags  zero
     LDS      fa0, S_SNAN
     LDS      fa1, S_TWO
     fmin.s   fa2, fa0, fa1
-    EXPECT_S fa2, S_TWO                      # 35
+    fmv.x.w  t1, fa2
+    lw       t2, 0(sp)
+    addi     s1, s1, 1
+    bne      t1, t2, test_failed             # 35
     EXPECT_NV 1                              # 36
 
     fsflags  zero
@@ -353,3 +365,73 @@ main:
     addi     sp, sp, 32
     ret
     .cfi_endproc
+
+# Select the result independently of the instruction being tested.
+# RVOS reports a synthetic machine name, even on a native RISC-V host.
+.type fmin_expected_bits, @function
+fmin_expected_bits:
+    addi     sp, sp, -400
+    sd       ra, 392(sp)
+    mv       a0, sp
+    call     uname
+    bnez     a0, .Lfmin_modern
+    addi     a0, sp, 260                     # struct utsname.machine (four 65-byte fields)
+    lla      a1, nativeMachine
+    call     strcmp
+    bnez     a0, .Lfmin_modern
+
+    lla      a0, cpuInfoPath
+    lla      a1, c910Name
+    call     file_contains
+    bnez     a0, .Lfmin_legacy
+
+    # Older vendor kernels may omit the CPU microarchitecture from cpuinfo.
+    lla      a0, boardModel
+    lla      a1, lpi4aName
+    call     file_contains
+    bnez     a0, .Lfmin_legacy
+
+  .Lfmin_modern:
+    li       a0, S_TWO
+    j        .Lfmin_return
+  .Lfmin_legacy:
+    li       a0, S_CNAN
+  .Lfmin_return:
+    ld       ra, 392(sp)
+    addi     sp, sp, 400
+    ret
+.size fmin_expected_bits, .-fmin_expected_bits
+
+# a0 is the file path and a1 is the text to look for.
+.type file_contains, @function
+file_contains:
+    addi     sp, sp, -288
+    sd       ra, 280(sp)
+    sd       s2, 272(sp)
+    sd       s3, 264(sp)
+    mv       s3, a1
+    lla      a1, readMode
+    call     fopen
+    beqz     a0, .Lfile_return
+    mv       s2, a0
+  .Lfile_next_line:
+    mv       a0, sp
+    li       a1, 256
+    mv       a2, s2
+    call     fgets
+    beqz     a0, .Lfile_close
+    mv       a1, s3
+    call     strstr
+    beqz     a0, .Lfile_next_line
+  .Lfile_close:
+    snez     s3, a0
+    mv       a0, s2
+    call     fclose
+    mv       a0, s3
+  .Lfile_return:
+    ld       s3, 264(sp)
+    ld       s2, 272(sp)
+    ld       ra, 280(sp)
+    addi     sp, sp, 288
+    ret
+.size file_contains, .-file_contains
