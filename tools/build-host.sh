@@ -76,6 +76,9 @@ else
     if [ "$mode" = release ]; then
         platform_flags+=(-ffunction-sections -fdata-sections)
         link_flags+=(-Wl,--gc-sections)
+    elif [[ $macros == *'__GNUC__ '* && $macros != *'__clang__ '* ]]; then
+        # At -O0 GCC cannot infer the digit bound in the trace number formatter.
+        platform_flags+=(-Wno-format-truncation)
     fi
     if [ "$variant" = x64os ] || [ "$variant" = x32os ]; then
         platform_flags+=(-U_FORTIFY_SOURCE)
