@@ -150,9 +150,9 @@ struct RiscV
     uint8_t csr_fflags;
     uint8_t csr_frm;
 
-    bool reservation_valid;
+    // Single hart: its own stores need not invalidate a reservation.
     uint64_t reservation_address;
-    uint8_t reservation_size;
+    uint8_t reservation_size; // 0 means no reservation; otherwise 4 or 8 bytes.
 
     uint8_t * mem;
     uint8_t * beyond;
@@ -232,7 +232,7 @@ struct RiscV
 #endif //TARGET_BIG_ENDIAN
 
     uint8_t getui8( uint64_t o ) { return * (uint8_t *) getmem( o ); }
-    void setui8( uint64_t o, uint8_t val ) { reservation_valid = false; * (uint8_t *) getmem( o ) = val; }
+    void setui8( uint64_t o, uint8_t val ) { * (uint8_t *) getmem( o ) = val; }
 
   private:
 

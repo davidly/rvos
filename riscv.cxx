@@ -2220,7 +2220,6 @@ uint64_t RiscV::run()
                     if ( 2 == funct3 ) // lr.w rd, (rs1)
                     {
                         int32_t memval = (int32_t) getui32( regs[ rs1 ] );
-                        reservation_valid = true;
                         reservation_address = regs[ rs1 ];
                         reservation_size = 4;
                         if ( 0 != rd )
@@ -2229,7 +2228,6 @@ uint64_t RiscV::run()
                     else if ( 3 == funct3 ) // lr.d rd, (rs1)
                     {
                         uint64_t memval = getui64( regs[ rs1 ] );
-                        reservation_valid = true;
                         reservation_address = regs[ rs1 ];
                         reservation_size = 8;
                         if ( 0 != rd )
@@ -2242,8 +2240,8 @@ uint64_t RiscV::run()
                 {
                     if ( 2 == funct3 ) // sc.w rd, rs2, (rs1)
                     {
-                        bool success = reservation_valid && 4 == reservation_size && reservation_address == regs[ rs1 ];
-                        reservation_valid = false;
+                        bool success = 4 == reservation_size && reservation_address == regs[ rs1 ];
+                        reservation_size = 0;
                         if ( success )
                             setui32( regs[ rs1 ], (uint32_t) regs[ rs2 ] );
                         if ( 0 != rd )
@@ -2251,8 +2249,8 @@ uint64_t RiscV::run()
                     }
                     else if ( 3 == funct3 ) // sc.d rd, rs2, (rs1)
                     {
-                        bool success = reservation_valid && 8 == reservation_size && reservation_address == regs[ rs1 ];
-                        reservation_valid = false;
+                        bool success = 8 == reservation_size && reservation_address == regs[ rs1 ];
+                        reservation_size = 0;
                         if ( success )
                             setui64( regs[ rs1 ], regs[ rs2 ] );
                         if ( 0 != rd )
@@ -3061,48 +3059,45 @@ uint64_t RiscV::run()
                     else
                         unhandled();
                 }
-                else if ( 1 == funct3 ) // csrrw. csr write
+                else if ( csr >= 1 && csr <= 3 && 4 != funct3 )
                 {
-                    if ( 0x1 == csr )
+                    // fcsr aliases frm in bits 7:5 and fflags in bits 4:0.
+                    // Capture both operands before writing rd (which may equal rs1).
+                    uint64_t old = ( 1 == csr ) ? csr_fflags :
+                                   ( 2 == csr ) ? csr_frm :
+                                   ( (uint64_t) csr_frm << 5 ) | csr_fflags;
+                    uint64_t source = ( funct3 & 4 ) ? rs1 : regs[ rs1 ];
+                    uint64_t value;
+                    switch ( funct3 & 3 )
                     {
-                        uint64_t old = csr_fflags;
-                        csr_fflags = regs[ rs1 ] & 0x1f;
-                        if ( 0 != rd ) regs[ rd ] = old;
+                        case 1: value = source; break;       // csrrw / csrrwi
+                        case 2: value = old | source; break; // csrrs / csrrsi
+                        default: value = old & ~source; break; // csrrc / csrrci
                     }
-                    else if ( 0x2 == csr )
-                    {
-                        uint64_t old = csr_frm;
-                        csr_frm = regs[ rs1 ] & 7;
-                        if ( 0 != rd ) regs[ rd ] = old;
-                    }
-                    else if ( 0xc00 == csr ) // csrrw rd, cycle, rs1
-                    {
-                        if ( 0 != rd )
-                            regs[ rd ] = 1000 * clock(); // fake microseconds
-                    }
+                    if ( 1 == csr )
+                        csr_fflags = (uint8_t) ( value & 0x1f );
+                    else if ( 2 == csr )
+                        csr_frm = (uint8_t) ( value & 7 );
                     else
                     {
-                        tracer.Trace( "attempt to read csr %x\n", csr );
-                        unhandled();
+                        csr_fflags = (uint8_t) ( value & 0x1f );
+                        csr_frm = (uint8_t) ( ( value >> 5 ) & 7 );
                     }
+                    if ( 0 != rd ) regs[ rd ] = old;
+                }
+                else if ( 1 == funct3 ) // csrrw. csr write
+                {
+                    if ( 0xc00 == csr ) // csrrw rd, cycle, rs1
+                    {
+                        if ( 0 != rd ) regs[ rd ] = 1000 * clock();
+                    }
+                    else
+                        unhandled();
                 }
                 else if ( 2 == funct3 ) // csrrs. csr read
                 {
-                    if ( 0 == rd && 0x1 != csr && 0x2 != csr )
-                        break;
-                    if ( 0x1 == csr )
-                    {
-                        uint64_t old = csr_fflags;
-                        if ( 0 != rs1 ) csr_fflags |= regs[ rs1 ] & 0x1f;
-                        if ( 0 != rd ) regs[ rd ] = old;
-                    }
-                    else if ( 0x2 == csr )
-                    {
-                        uint64_t old = csr_frm;
-                        if ( 0 != rs1 ) csr_frm |= regs[ rs1 ] & 7;
-                        if ( 0 != rd ) regs[ rd ] = old;
-                    }
-                    else if ( 0xb00 == csr ) // csrrs rd, mcycle, rs1. rdmcycle
+                    if ( 0 == rd ) break;
+                    if ( 0xb00 == csr ) // csrrs rd, mcycle, rs1. rdmcycle
                         regs[ rd ] = cycles;
                     else if ( 0xb02 == csr ) // csrrs rd, minstret, rs1. rdminstret
                         regs[ rd ] = cycles; // assumes one cycle per instruction
@@ -3126,28 +3121,6 @@ uint64_t RiscV::run()
                     else
                     {
                         tracer.Trace( "attempt to read csr %x\n", csr );
-                        unhandled();
-                    }
-                }
-                else if ( 6 == funct3 ) // csrrsi. set bits in csr immediate
-                {
-                    if ( 1 == csr )
-                    {
-                        uint64_t old = csr_fflags;
-                        csr_fflags |= rs1 & 0x1f;
-                        if ( 0 != rd )
-                            regs[ rd ] = old;
-                    }
-                    else if ( 2 == csr )
-                    {
-                        uint64_t old = csr_frm;
-                        csr_frm |= rs1 & 7;
-                        if ( 0 != rd )
-                            regs[ rd ] = old;
-                    }
-                    else
-                    {
-                        tracer.Trace( "attempt to set bits in csr %x\n", csr );
                         unhandled();
                     }
                 }
