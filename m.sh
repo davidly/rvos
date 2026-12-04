@@ -1,1 +1,4 @@
-g++ -DRVOS -O3 -I . rvos.cxx riscv.cxx -o rvos -static
+#!/bin/bash
+set -e
+script_dir="$(cd -- "$(dirname -- "$0")" && pwd)"
+exec "$script_dir/tools/build-host.sh" debug rvos "$@"

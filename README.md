@@ -25,7 +25,7 @@ Loads and runs Linux RISC-V .elf files on Linux, MacOS, and Windows.
     * rvos has been built and tested on Windows (x86, amd64 and arm64), MacOS (arm64), and Linux (RISC-V, amd64, arm32, and arm64).
     * The emulator can run itself nested arbitrarily deeply. Perf is about 64x slower for each nesting.
     * Linux system call emulation isn't great. It's just good enough to test RISC-V emulation and run apps built with g++ and Rust.
-    * Build for MacOS using mmac.sh or mrmac.sh (debug and release)
+    * Build for Linux or macOS using m.sh or mr.sh (debug and release)
     * rvos only runs static-linked RISC-V .elf files. Use the -static flag with ld or the g++ command-line.
     * Gnu CC torture execution tests were run on the emulator.
     * The environment variable "OS=RVOS" is set for apps running in the emulator.
@@ -55,7 +55,7 @@ cd ~/github
 git clone https://github.com/davidly/rvos.git
 cd rvos
 brew install gmp mpfr libmpc isl
-bash mmac.sh
+./m.sh
 JOBS=8 bash tools/build-macos-toolchain.sh /private/tmp/rvos-macos-build
 bash tools/install-rust-toolchain.sh
 ```
@@ -206,8 +206,8 @@ for the target's platform requirements.
     * m.sh            Builds rvos on Linux. mr.sh is the same but is release-optimized.
     * mg.bat          Builds rvos on Windows using Mingw64 g++. mgr.bat for release-optimized.
     * mt.sh           Builds test .c apps on Linux
-    * mmac.sh         Builds rvos on MacOS
-    * mrvoself.sh     Builds rvos.elf so it can be run in an rvos emulator on Linux
+    * m.sh/mr.sh      Builds debug/release rvos on Linux or macOS
+    * tools/build-nested-emulators.py builds the six emulators for guest ISAs
     * marm64.bat      Builds rvos on Arm64 Windows
     * mrvos.bat       Builds rvos.elf targeting a RISC-V Linux machine, which rvos can execute.
     * runall.bat      Runs tests in the test folders, assuming they're built for risc-v64
@@ -740,3 +740,23 @@ from the WSL build are the same Linux ELF files used on Windows.
 From `f_tests`, `./mall.sh` / `mall.bat` build the Fortran tests with
 the matching local GNU Fortran compiler and static runtime.
 RISC-V builds explicitly select `rv64gc` and the `lp64d` ABI.
+
+## Host builds on Linux and macOS
+
+```sh
+./m.sh     # Debug: -O0 -g3, DEBUG defined, assertions enabled
+./mr.sh    # Release: -O3, NDEBUG defined
+```
+
+Both launchers work from any current directory and write the named emulator in
+the checkout. Linux links statically by default; use `STATIC=0` for dynamic
+linking. macOS uses the selected SDK and normal system linking. The shared
+`tools/build-host.sh` contains the platform and compiler selection.
+
+Set `CXX` to a compiler executable (for example `CXX=clang++ ./mr.sh`).
+`CPPFLAGS`, `CXXFLAGS`, `LDFLAGS`, and `LDLIBS` accept whitespace-separated
+flags; additional quoted compiler arguments may be passed to either launcher.
+Use `OUTPUT=/path/to/emulator` to choose another output, or
+`CXXFLAGS=-flto ./mr.sh` to enable link-time optimization. `--help` lists the
+interface. Old platform/compiler-specific host launchers have been removed;
+Windows batch files and guest cross-compilation scripts retain their own roles.

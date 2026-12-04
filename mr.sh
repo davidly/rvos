@@ -1,2 +1,4 @@
-# must use -O3 not -Ofast so NAN works
-g++ -DRVOS -flto -O3 -D NDEBUG -I . rvos.cxx riscv.cxx -o rvos -static
+#!/bin/bash
+set -e
+script_dir="$(cd -- "$(dirname -- "$0")" && pwd)"
+exec "$script_dir/tools/build-host.sh" release rvos "$@"
