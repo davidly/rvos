@@ -616,11 +616,25 @@ repository's suites. The identical `runall.py` engine is vendored in each emulat
 repository so normal testing needs no sibling checkout or Python packages.
 
 The default worker count is the smaller of eight and the CPU count. Output is
-collected in the original test order, regardless of completion order. Tests that
-write shared fixtures, enumerate directories, use the terminal, or measure time
-run exclusively between parallel batches. Interactive terminal tests are reported
-as skipped when standard input is not a terminal. A checkout lock prevents two
-runners from modifying the same fixtures simultaneously.
+collected in the original test order, regardless of completion order. The
+`scheduling` policies in `test_suites.json` identify filesystem readers, writers,
+and tests that can run freely. Writers that share a fixture group retain their
+original order. Different fixture groups (for example `trw.dat`, `trw2.dat`, and
+`sorted.txt`) can overlap, as can unrelated CPU tests. Directory scanners read
+all fixture groups and exclude writers, while other readers can overlap them.
+Waiting for a resource does not occupy a worker, so the scheduler can run
+independent tests further down the queue.
+
+`sleeptm` runs in parallel: its busy loop stops after elapsed wall time, so it
+does not require a dedicated core. Explicit barriers and interactive terminal
+tests still drain the pool. Scripts retain a global barrier unless their segment
+explicitly sets `serial: false` and has an audited scheduling policy.
+Noninteractive terminal tests are skipped without draining it. A checkout lock
+prevents two runners from modifying the same fixtures simultaneously. `--list` shows resource constraints and global barriers.
+Profiles without an audited scheduling policy retain the conservative legacy behavior.
+
+Fortran array, complex arithmetic, recursion, and character tests run in parallel.
+The `unformatted` variants share temporary files and serialize with each other.
 
 The original transcript filenames and baselines are retained. Each transcript
 also has a `.stderr` companion, and mismatches produce a `.diff`. A JSON results

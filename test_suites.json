@@ -244,6 +244,54 @@
             "-h:200"
           ]
         }
+      },
+      "scheduling": {
+        "filesystem_readers": [
+          "ff"
+        ],
+        "filesystem_writers": {
+          "trw": [
+            "trw.dat"
+          ],
+          "trw2": [
+            "trw2.dat"
+          ],
+          "tdir": [
+            "tdir_testfolder"
+          ],
+          "fileops": [
+            "fileops.dat"
+          ],
+          "fopentst": [
+            "fopentst.txt"
+          ],
+          "trename": [
+            "trenameA.txt",
+            "trenameB.txt"
+          ],
+          "ba": [
+            "basic-codegen"
+          ],
+          "mysort": [
+            "sorted.txt"
+          ],
+          "unformatted": [
+            "unformatted-records.tmp",
+            "unformatted-stream.tmp"
+          ]
+        },
+        "parallel_apps": [
+          "glob",
+          "tmmap",
+          "ttime",
+          "lenum",
+          "tgets",
+          "sleeptm",
+          "arrays",
+          "complexmath",
+          "recursion",
+          "characters"
+        ]
       }
     }
   }
