@@ -14,6 +14,7 @@ from pathlib import Path
 import shlex
 import shutil
 import subprocess
+import sys
 import tempfile
 import time
 
@@ -39,6 +40,14 @@ def compiler(base, target):
         'x64os': root / 'toolchains/x86-64-gcc-14.3.0-macos/bin/x86_64-buildroot-linux-gnu-g++',
         'x32os': root / 'toolchains/x86-i686-gcc-14.3.0-macos/bin/i686-buildroot-linux-gnu-g++',
         'm68': Path.home() / 'outrun/8.2.0/bin/m68k-elf-g++'}
+    if target == 'm68':
+        host = 'macos' if sys.platform == 'darwin' else 'linux'
+        for prefix in [root/('gcc-16.2.0-' + host), Path.home()/'outrun/16.2.0',
+                       root/('gcc-8.2.0-' + host), Path.home()/'outrun/8.2.0']:
+            candidate = prefix/'bin/m68k-elf-g++'
+            if candidate.is_file():
+                defaults[target] = candidate
+                break
     override = os.environ.get('NESTED_' + target.upper() + '_CXX')
     if override:
         found = shutil.which(override)
@@ -137,7 +146,11 @@ def build(base, target, inner, cxx, work, quadmath=None):
         if target == 'rvos': flags += ['-march=rv64gc', '-mabi=lp64d']; libraries += ['-latomic']
         elif target == 'armos': flags += ['-march=armv8-a']
         elif target == 'sparcos': flags += ['-mcpu=v8']
-        elif target in ('x64os', 'x32os'): flags += ['-fcf-protection=none', '-U_FORTIFY_SOURCE']
+        elif target in ('x64os', 'x32os'):
+            flags += ['-fcf-protection=none', '-U_FORTIFY_SOURCE']
+            if target == 'x32os':
+                # Match guest float/double widths instead of retaining x87 intermediates.
+                flags += ['-msse2', '-mfpmath=sse']
         if target == 'm68':
             runtime = repo(base, 'm68') / 'c_tests'
             includes += ['-I' + str(runtime), '-I' + str(runtime / 'bits')]
@@ -146,12 +159,32 @@ def build(base, target, inner, cxx, work, quadmath=None):
             assembler = str(Path(cxx).with_name('m68k-elf-as'))
             run([assembler, '-mcpu=68000', runtime / 'm68start.s', '-o', directory / 'm68start.o'], directory, log)
             files += [runtime / 'newlib68.c', directory / 'm68start.o']
+            major = int(subprocess.check_output([cxx, '-dumpversion']).decode().split('.')[0])
+            if major < 14 and os.environ.get('M68_IEEE_COMPAT', '1') != '0':
+                files += [runtime / 'm68_ieee_compat.c']
+                flags += ['-Wl,--wrap=__divdf3,--wrap=__extendsfdf2,--wrap=__divsf3,--wrap=__truncdfsf2,--wrap=__addsf3,--wrap=__subsf3']
             flags += ['-Wl,--section-start=.init=0x4000']
         if inner == 'sparcos' and ('#define __FLOAT128__ ' in macros or '#define __SIZEOF_FLOAT128__ ' in macros or '#define __FLT128_MANT_DIG__ 113' in macros):
             # Native binary128 long double uses libm directly, otherwise libquadmath.
             if '#define __LDBL_MANT_DIG__ 113' not in macros: libraries += ['-lquadmath']
         # -x c++ is needed for the newlib BSP's .c extension; compile objects separately.
         objects = []
+        native_quad = ('#define __LDBL_MANT_DIG__ 113' in macros or
+                       '#define __FLOAT128__ ' in macros or
+                       '#define __SIZEOF_FLOAT128__ ' in macros or
+                       '#define __FLT128_MANT_DIG__ 113' in macros)
+        software_quad = inner == 'sparcos' and not native_quad
+        if software_quad:
+            flags += ['-DSPARCOS_SOFTFLOAT']
+            softfloat = source / 'third_party/softfloat'
+            softflags = ['-DSOFTFLOAT_FAST_INT64', '-DINLINE_LEVEL=0',
+                         '-I' + str(softfloat), '-I' + str(softfloat/'source/include'),
+                         '-I' + str(softfloat/'source/8086-SSE')]
+            for index, path in enumerate(sorted((softfloat/'source').glob('*.c')) +
+                                         sorted((softfloat/'source/8086-SSE').glob('*.c'))):
+                obj = directory / ('softfloat%d.o' % index)
+                run([cxx, *flags, *softflags, '-x', 'c', '-c', path, '-o', obj], directory, log)
+                objects.append(obj)
         for index, path in enumerate(files):
             if path.suffix == '.o': objects.append(path); continue
             obj = directory / ('source%d.o' % index)
@@ -163,6 +196,8 @@ def build(base, target, inner, cxx, work, quadmath=None):
     destination.parent.mkdir(exist_ok=True)
     temporary = destination.with_name(destination.name + '.building')
     shutil.copy2(binary, temporary); temporary.chmod(0o755); temporary.replace(destination)
+    if software_quad:
+        shutil.copy2(source/'third_party/softfloat/COPYING.txt', destination.parent/'SoftFloat-LICENSE.txt')
     return {'target': target, 'inner': inner, 'binary': str(destination), 'seconds': round(time.monotonic()-start, 2), 'log': str(logpath)}
 
 
