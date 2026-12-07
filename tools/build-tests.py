@@ -124,7 +124,7 @@ def main():
             raise
     if args.suite == 'c' and not args.app:
         assembly = {'armos':'e_arm sieve_arm tdczva tttu_arm tfpnan_arm', 'rvos':'tins sieve_rv e_rv tttu_rv tfpnan_rv',
-                    'x64os':'e_x64 sieve_x64 tttu_x64 xlat64 incdec64 pushpop64 string64 jmpcall64 sse2_64 muldiv64 tfildstp bt_bts64 rotate64 bcd64 lzcnt64 movrs',
+                    'x64os':'e_x64 sieve_x64 tttu_x64 xlat64 incdec64 pushpop64 string64 jmpcall64 sse2_64 muldiv64 tfildstp bt_bts64 rotate64 bcd64 lzcnt64 movrs zext64',
                     'x32os':'e_x32 sieve_x32 tttu_x32 aaxlat32 aaaaas pushpop32 jmpcall32 x87tst32 rotate32'}[name].split()
         for app in assembly:
             output=cwd/(app+('.elf' if x86 else ''))
