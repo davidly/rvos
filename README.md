@@ -755,6 +755,22 @@ From `f_tests`, `./mall.sh` / `mall.bat` build the Fortran tests with
 the matching local GNU Fortran compiler and static runtime.
 RISC-V builds explicitly select `rv64gc` and the `lp64d` ABI.
 
+The Bootlin SDK's compiler programs only run on x86_64. On other Linux
+hosts, such as arm64 (Raspberry Pi), build the same GCC 14.3.0 and binutils
+2.43.1 from source into `toolchains/riscv64-buildroot-linux-gnu-linux`.
+Target headers and libraries still come from the Bootlin SDK:
+
+```sh
+sudo apt install build-essential curl libgmp-dev libmpfr-dev libmpc-dev libisl-dev zlib1g-dev flex bison
+JOBS=2 bash tools/build-linux-toolchain.sh ~/rvos-linux-build
+```
+
+The build needs about 6 GB in the work directory, which can be deleted
+afterward. Keep it out of `/tmp` if a reboot clears that, so an interrupted
+build can resume. With 8 GB of RAM, more than two jobs can exhaust memory
+while compiling GCC. The installed toolchain is about 400 MB once its host
+executables are stripped (`strip --strip-unneeded`), down from 1.6 GB.
+
 ## Host builds on Linux and macOS
 
 ```sh
