@@ -716,12 +716,9 @@ For x32 tests use `--variant x32os`; as an outer host, `--outer x32os` selects
 `x64os/x32bin/<inner-emulator>`.
 
 
-For the nested SPARC builds targeting x64/x32, the matrix builder installs static
-libquadmath and its headers under `x64os/toolchains/nested-quadmath-<target>`
-when needed. This requires `curl`, `tar`, and `make`; the first build downloads
-GCC 14.3.0 sources and verifies SHA-256 before extracting the library sources.
-`NESTED_GCC_ARCHIVE` can select an already downloaded archive. Linux ARM64 and
-RISC-V SPARC builds use their native IEEE binary128 `long double` and libm.
+Nested SPARC builds for every target implement quad (binary128) math with the
+SoftFloat sources bundled in the sparcos checkout, as all host builds do, so
+results match everywhere; no libquadmath or GCC source download is needed.
 All installed matrix executables are checked for target ISA, bitness, and the
 absence of a dynamic-loader dependency before replacing an existing binary.
 

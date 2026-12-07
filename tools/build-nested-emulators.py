@@ -7,7 +7,6 @@ required. Outputs are <target-repo>/bin/<inner>, or x64os/x32bin/<inner>.
 import argparse
 import concurrent.futures
 import json
-import hashlib
 import struct
 import os
 from pathlib import Path
@@ -68,48 +67,6 @@ def run(command, cwd, log):
     subprocess.run([str(arg) for arg in command], cwd=str(cwd), stdout=log, stderr=subprocess.STDOUT, check=True)
 
 
-def prepare_quadmath(base, target, cxx, work):
-    """Install only the missing target runtime, using verified GCC sources."""
-    prefix = repo(base, target) / 'toolchains' / ('nested-quadmath-' + target)
-    if (prefix / 'include/quadmath.h').is_file() and (prefix / 'lib/libquadmath.a').is_file(): return prefix
-    archive = Path(os.environ.get('NESTED_GCC_ARCHIVE', str(work / 'gcc-14.3.0.tar.xz')))
-    if not archive.is_file():
-        subprocess.run(['curl', '-fL', '--retry', '3', '-o', str(archive),
-                        'https://ftp.gnu.org/gnu/gcc/gcc-14.3.0/gcc-14.3.0.tar.xz'], check=True)
-    digest = hashlib.sha256()
-    with archive.open('rb') as stream:
-        for chunk in iter(lambda: stream.read(1024 * 1024), b''): digest.update(chunk)
-    if digest.hexdigest() != 'e0dc77297625631ac8e50fa92fffefe899a4eb702592da5c32ef04e2293aca3a':
-        raise ValueError('GCC source archive checksum mismatch: ' + str(archive))
-    source = work / 'gcc-14.3.0'
-    if not (source / 'gcc/BASE-VER').is_file():
-        subprocess.run(['tar', '-xf', str(archive), '-C', str(work),
-                        'gcc-14.3.0/libquadmath', 'gcc-14.3.0/gcc/BASE-VER', 'gcc-14.3.0/gcc/doc/include', 'gcc-14.3.0/include', 'gcc-14.3.0/config', 'gcc-14.3.0/config.guess',
-                        'gcc-14.3.0/config.sub', 'gcc-14.3.0/config-ml.in', 'gcc-14.3.0/install-sh', 'gcc-14.3.0/ltmain.sh',
-                        'gcc-14.3.0/missing', 'gcc-14.3.0/depcomp', 'gcc-14.3.0/compile'], check=True)
-    directory = work / ('quadmath-' + target); directory.mkdir(exist_ok=True)
-    compiler_path = Path(cxx)
-    stem = compiler_path.name[:-3]  # remove g++
-    env = dict(os.environ, CC=str(compiler_path.with_name(stem + 'gcc')),
-               AR=str(compiler_path.with_name(stem + 'ar')), RANLIB=str(compiler_path.with_name(stem + 'ranlib')),
-               CFLAGS='-O2', CXX=cxx)
-    host = subprocess.check_output([cxx, '-dumpmachine']).decode().strip()
-    build_host = subprocess.check_output(['sh', str(source / 'config.guess')]).decode().strip()
-    print('Building static quadmath for ' + target, flush=True)
-    with (directory / 'build.log').open('w') as log:
-        for cmd in [['sh', str(source / 'libquadmath/configure'), '--host=' + host, '--build=' + build_host,
-                     '--prefix=' + str(prefix), '--disable-shared', '--enable-static'],
-                    ['make', '-j4'], ['make', 'install']]:
-            subprocess.run(cmd, cwd=str(directory), env=env, stdout=log, stderr=subprocess.STDOUT, check=True)
-    (prefix / 'lib').mkdir(exist_ok=True)
-    if not (prefix / 'lib/libquadmath.a').is_file():
-        shutil.copy2(prefix / 'lib64/libquadmath.a', prefix / 'lib/libquadmath.a')
-    (prefix / 'include').mkdir(exist_ok=True)
-    for name in ['quadmath.h', 'quadmath_weak.h']:
-        shutil.copy2(source / 'libquadmath' / name, prefix / 'include' / name)
-    return prefix
-
-
 def validate_elf(binary, target):
     data = binary.read_bytes()
     expected = {'rvos': (2, 243), 'armos': (2, 183), 'm68': (1, 4), 'sparcos': (1, 2), 'x64os': (2, 62), 'x32os': (1, 3)}
@@ -127,7 +84,7 @@ def validate_elf(binary, target):
         raise ValueError('Executable needs a dynamic interpreter: ' + str(binary))
 
 
-def build(base, target, inner, cxx, work, quadmath=None):
+def build(base, target, inner, cxx, work):
     start = time.monotonic()
     source = repo(base, inner)
     shared = 'x64os' if inner == 'x32os' else inner
@@ -136,10 +93,8 @@ def build(base, target, inner, cxx, work, quadmath=None):
     binary = directory / inner
     flags = ['-O2', '-DNDEBUG', '-D' + inner.upper(), '-fsigned-char', '-ffunction-sections', '-fdata-sections']
     includes = ['-I' + str(source)]
-    if quadmath and inner == 'sparcos': includes += ['-I' + str(quadmath / 'include')]
     files = [source / (shared + '.cxx'), source / (CPUS[inner] + '.cxx')]
     libraries = ['-lm']
-    if quadmath and inner == 'sparcos': libraries += ['-L' + str(quadmath / 'lib')]
     with logpath.open('w') as log:
         macros = subprocess.check_output([cxx, '-dM', '-E', '-x', 'c++', '/dev/null']).decode()
         if target in ('m68', 'sparcos'): flags += ['-DTARGET_BIG_ENDIAN']
@@ -164,16 +119,11 @@ def build(base, target, inner, cxx, work, quadmath=None):
                 files += [runtime / 'm68_ieee_compat.c']
                 flags += ['-Wl,--wrap=__divdf3,--wrap=__extendsfdf2,--wrap=__divsf3,--wrap=__truncdfsf2,--wrap=__addsf3,--wrap=__subsf3']
             flags += ['-Wl,--section-start=.init=0x4000']
-        if inner == 'sparcos' and ('#define __FLOAT128__ ' in macros or '#define __SIZEOF_FLOAT128__ ' in macros or '#define __FLT128_MANT_DIG__ 113' in macros):
-            # Native binary128 long double uses libm directly, otherwise libquadmath.
-            if '#define __LDBL_MANT_DIG__ 113' not in macros: libraries += ['-lquadmath']
         # -x c++ is needed for the newlib BSP's .c extension; compile objects separately.
         objects = []
-        native_quad = ('#define __LDBL_MANT_DIG__ 113' in macros or
-                       '#define __FLOAT128__ ' in macros or
-                       '#define __SIZEOF_FLOAT128__ ' in macros or
-                       '#define __FLT128_MANT_DIG__ 113' in macros)
-        software_quad = inner == 'sparcos' and not native_quad
+        # SPARC quad math always uses the bundled SoftFloat so nested results match
+        # every host build; native binary128 types and libquadmath differ in rounding.
+        software_quad = inner == 'sparcos'
         if software_quad:
             flags += ['-DSPARCOS_SOFTFLOAT']
             softfloat = source / 'third_party/softfloat'
@@ -215,14 +165,9 @@ def main():
     targets = args.target or NAMES; inners = args.inner or NAMES
     compilers = {target: compiler(base, target) for target in targets}
     print('Build logs: ' + str(work), flush=True)
-    quadmath = {}
-    if 'sparcos' in inners:
-        for target in targets:
-            if target in ('x64os', 'x32os'):
-                quadmath[target] = prepare_quadmath(base, target, compilers[target], work)
     results = []
     with concurrent.futures.ThreadPoolExecutor(max_workers=args.jobs) as pool:
-        futures = {pool.submit(build, base, target, inner, compilers[target], work, quadmath.get(target)): (target, inner) for target in targets for inner in inners}
+        futures = {pool.submit(build, base, target, inner, compilers[target], work): (target, inner) for target in targets for inner in inners}
         for future in concurrent.futures.as_completed(futures):
             target, inner = futures[future]
             try:
