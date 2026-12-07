@@ -9280,14 +9280,10 @@ static bool load_image32( FILE * fp, const char * pimage, char * const * in_argv
     tracer.Trace( "top of aux: %x\n", top_of_aux );
     REG_TYPE * pstack = (REG_TYPE *) ( memory.data() + top_of_aux );
 
-    pstack--;
-    *pstack = (REG_TYPE) 0x01020304; // use fixed values for consistent traces across runs
-    pstack--;
-    *pstack = (REG_TYPE) 0x05060708;
-    pstack--;
-    *pstack = (REG_TYPE) 0x01020304;
-    pstack--;
-    *pstack = (REG_TYPE) 0x05060708;
+    // Byte data must not depend on the host's integer byte order.
+    static const uint8_t random_data[16] = { 8, 7, 6, 5, 4, 3, 2, 1, 8, 7, 6, 5, 4, 3, 2, 1 };
+    pstack -= sizeof( random_data ) / sizeof( *pstack );
+    memcpy( pstack, random_data, sizeof( random_data ) );
     tracer.Trace( "random data for AT_RANDOM: " );
     tracer.TraceBinaryData( (uint8_t *) pstack, 16, 4 );
     REG_TYPE prandom = g_base_address + top_of_aux - 16; // point to the 16 bytes we just put on the stack for AT_RANDOM for 32 and 64 bit machines.
@@ -10016,10 +10012,10 @@ static bool load_image( const char * pimage, char * const * app_argv, int app_ar
 
     uint64_t * pstack = (uint64_t *) ( memory.data() + top_of_aux );
 
-    pstack--;
-    *pstack = 0x0102030405060708; // use fixed values for consistent traces across runs
-    pstack--;
-    *pstack = 0x0102030405060708;
+    // Byte data must not depend on the host's integer byte order.
+    static const uint8_t random_data[16] = { 8, 7, 6, 5, 4, 3, 2, 1, 8, 7, 6, 5, 4, 3, 2, 1 };
+    pstack -= sizeof( random_data ) / sizeof( *pstack );
+    memcpy( pstack, random_data, sizeof( random_data ) );
     uint64_t prandom = g_base_address + top_of_aux - 16;
 
     // ensure that after all of this the stack is 16-byte aligned
