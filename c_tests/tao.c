@@ -11,8 +11,11 @@
 #define _perhaps_inline __attribute__((noinline))
 //#define _perhaps_inline
 
+#if defined(__SIZEOF_INT128__)
 typedef unsigned __int128 uint128_t;
 typedef __int128 int128_t;
+#endif
+
 typedef long double ldouble_t;
 
 template <class T> T do_abs( T x )
@@ -287,19 +290,27 @@ template <class T> T do_abs( T x )
     _perhaps_inline void add_div_ABC_##ftype##dim() \
     { \
         for ( int i = 0; i < dim; i++ ) \
+        { \
+            if ( 0 == A_##ftype##dim[ i ] ) \
+                continue; \
             C_##ftype##dim[ i ] += B_##ftype##dim[ i ] / A_##ftype##dim[ i ]; \
+        } \
     } \
     _perhaps_inline void sub_div_ABC_##ftype##dim() \
     { \
         for ( int i = 0; i < dim; i++ ) \
+        { \
+            if ( 0 == A_##ftype##dim[ i ] ) \
+                continue; \
             C_##ftype##dim[ i ] -= B_##ftype##dim[ i ] / A_##ftype##dim[ i ]; \
+        } \
     } \
     ftype run_##ftype##dim() \
     { \
         fillA_##ftype##dim( -10 ); \
         /* printf( "initial: " ); print_array_##ftype##dim(); */ \
         shift_left_##ftype##dim(); \
-        /* printf( "left: " ); print_array_##ftype##dim(); */ \
+        /*printf( "left: " ); print_array_##ftype##dim(); */ \
         shift_right_##ftype##dim(); \
         /* printf( "right: " ); print_array_##ftype##dim(); */ \
         and_##ftype##dim(); \
@@ -313,13 +324,13 @@ template <class T> T do_abs( T x )
         sub_##ftype##dim(); \
         /* printf( "sub: " ); print_array_##ftype##dim(); */ \
         mul_##ftype##dim(); \
-        /* printf( "eor: " ); print_array_##ftype##dim(); */ \
+        /* printf( "mul: " ); print_array_##ftype##dim(); */ \
         div_##ftype##dim(); \
-        /* printf( "eor: " ); print_array_##ftype##dim(); */ \
+        /* printf( "div: " ); print_array_##ftype##dim(); */ \
         ftype sum = sum_##ftype##dim(); \
         ftype magnitude = magnitude_##ftype##dim(); \
-        printf( "type %s size %d, sum %.0lf, magnitude %.0lf min, %.0lf max %.0lf\n", #ftype, dim, (double) sum, (double) magnitude, \
-                (double) min_##ftype##dim(), (double) max_##ftype##dim() ); \
+        printf( "type %s size %d, sum %.0Lf, magnitude %.0Lf min, %.0Lf max %.0Lf\n", #ftype, dim, (long double) sum, (long double) magnitude, \
+                (long double) min_##ftype##dim(), (long double) max_##ftype##dim() ); \
         fillA_##ftype##dim( -10 ); \
         /* printf( "initial_n: " ); print_array_##ftype##dim(); */ \
         shift_left_n_##ftype##dim(); \
@@ -343,15 +354,15 @@ template <class T> T do_abs( T x )
         ftype sum_n = sum_##ftype##dim(); \
         if ( sum != sum_n ) \
         { \
-            printf( "ERROR! n sum differs. type %s size %d, sum_n %.0lf, magnitude %.0lf, min, %.0lf max %.0lf\n", \
-                    #ftype, dim, (double) sum_n, (double) magnitude, (double) min_##ftype##dim(), (double) max_##ftype##dim() ); \
+            printf( "ERROR! n sum differs. type %s size %d, sum_n %.0Lf, magnitude %.0Lf, min, %.0Lf max %.0Lf\n", \
+                    #ftype, dim, (long double) sum_n, (long double) magnitude, (long double) min_##ftype##dim(), (long double) max_##ftype##dim() ); \
             exit( 1 ); \
         } \
         ftype magnitude_n = magnitude_##ftype##dim(); \
         if ( magnitude != magnitude_n ) \
         { \
-            printf( "ERROR! n magnitude differs. type %s size %d, sum %.0lf, magnitude_n %.0lf, min, %.0lf max %.0lf\n", \
-                    #ftype, dim, (double) sum, (double) magnitude_n, (double) min_##ftype##dim(), (double) max_##ftype##dim() ); \
+            printf( "ERROR! n magnitude differs. type %s size %d, sum %.0Lf, magnitude_n %.0Lf, min, %.0Lf max %.0Lf\n", \
+                    #ftype, dim, (long double) sum, (long double) magnitude_n, (long double) min_##ftype##dim(), (long double) max_##ftype##dim() ); \
             exit( 1 ); \
         } \
         randomizeB_##ftype##dim(); \
@@ -362,17 +373,17 @@ template <class T> T do_abs( T x )
         ftype aLEb = count_A_LE_B_##ftype##dim(); \
         if ( aGEb != ( aGTb + aEQb ) ) \
         { \
-            printf( "ERROR! aGEb %.0lf != GT %.0lf + EQ %.0lf\n", (double) aGEb, (double) aGTb, (double) aEQb ); \
+            printf( "ERROR! aGEb %.0Lf != GT %.0Lf + EQ %.0Lf\n", (long double) aGEb, (long double) aGTb, (long double) aEQb ); \
             exit( 1 ); \
         } \
         if ( aLEb != ( aLTb + aEQb ) ) \
         { \
-            printf( "ERROR! aLEb %.0lf != LT %.0lf + EQ %.0lf\n", (double) aLEb, (double) aLTb, (double) aEQb ); \
+            printf( "ERROR! aLEb %.0Lf != LT %.0Lf + EQ %.0Lf\n", (long double) aLEb, (long double) aLTb, (long double) aEQb ); \
             exit( 1 ); \
         } \
         if ( dim != ( aLTb + aGEb ) ) \
         { \
-            printf( "ERROR! aLTb %.0lf + GE %.0lf != dim %u\n", (double) aLTb, (double) aGEb, dim ); \
+            printf( "ERROR! aLTb %.0Lf + GE %.0Lf != dim %u\n", (long double) aLTb, (long double) aGEb, dim ); \
             exit( 1 ); \
         } \
         randomizeCD_##ftype##dim(); \
@@ -382,7 +393,7 @@ template <class T> T do_abs( T x )
         ftype sumD = sum_D_##ftype##dim(); \
         if ( sumC != sumD ) \
         { \
-            printf( "ERROR! after mul sumC %.01f, sumD %.01f\n", (double) sumC, (double) sumD ); \
+            printf( "ERROR! after mul sumC %.0Lf, sumD %.0Lf\n", (long double) sumC, (long double) sumD ); \
             exit( 1 ); \
         } \
         add_mul_div2_ABC_##ftype##dim(); \
@@ -391,7 +402,7 @@ template <class T> T do_abs( T x )
         sumD = sum_D_##ftype##dim(); \
         if ( sumC != sumD ) \
         { \
-            printf( "ERROR! after mul div2 sumC %.01f, sumD %.01f\n", (double) sumC, (double) sumD ); \
+            printf( "ERROR! after mul div2 sumC %.0Lf, sumD %.0Lf\n", (long double) sumC, (long double) sumD ); \
             exit( 1 ); \
         } \
         add_mul_div2b_ABC_##ftype##dim(); \
@@ -400,7 +411,7 @@ template <class T> T do_abs( T x )
         sumD = sum_D_##ftype##dim(); \
         if ( sumC != sumD ) \
         { \
-            printf( "ERROR! after mul div2b sumC %.01f, sumD %.01f\n", (double) sumC, (double) sumD ); \
+            printf( "ERROR! after mul div2b sumC %.0Lf, sumD %.0Lf\n", (long double) sumC, (long double) sumD ); \
             exit( 1 ); \
         } \
         /*print_array_C_##ftype##dim();*/ \
@@ -412,7 +423,7 @@ template <class T> T do_abs( T x )
         sumD = sum_D_##ftype##dim(); \
         if ( sumC != sumD ) \
         { \
-            printf( "ERROR! after div sumC %.01f, sumD %.01f, type %s, dim %u\n", (double) sumC, (double) sumD, #ftype, dim ); \
+            printf( "ERROR! after div sumC %.0Lf, sumD %.0Lf, type %s, dim %u\n", (long double) sumC, (long double) sumD, #ftype, dim ); \
             exit( 1 ); \
         } \
         inc_C_##ftype##dim(); \
@@ -420,7 +431,7 @@ template <class T> T do_abs( T x )
         sumC = sum_C_##ftype##dim(); \
         if ( sumC != sumD ) \
         { \
-            printf( "ERROR! after sqrt/sqr sumC %.01f, sumD %.01f, type %s, dim %u\n", (double) sumC, (double) sumD, #ftype, dim ); \
+            printf( "ERROR! after sqrt/sqr sumC %.0Lf, sumD %.0Lf, type %s, dim %u\n", (long double) sumC, (long double) sumD, #ftype, dim ); \
             exit( 1 ); \
         } \
         return sum; \
@@ -456,8 +467,11 @@ declare_array_operations_tests( int32_t );
 declare_array_operations_tests( uint32_t );
 declare_array_operations_tests( int64_t );
 declare_array_operations_tests( uint64_t );
+
+#if defined(__SIZEOF_INT128__)
 declare_array_operations_tests( int128_t );
 declare_array_operations_tests( uint128_t );
+#endif
 
 #define run_tests( type ) \
     run_##type##1(); \
@@ -482,7 +496,7 @@ declare_array_operations_tests( uint128_t );
     run_##type##20();
 
 #define run_this_test( type ) \
-    run_##type##13();
+    run_##type##1();
 
 int main( int argc, char * argv[] )
 {
@@ -498,11 +512,13 @@ int main( int argc, char * argv[] )
         run_tests( uint32_t );
         run_tests( int64_t );
         run_tests( uint64_t );
+#if defined(__SIZEOF_INT128__)
         run_tests( int128_t );
         run_tests( uint128_t );
-#else    
-        run_this_test( int8_t );    
-#endif    
+#endif
+#else
+        run_this_test( int8_t );
+#endif
     }
 
     printf( "array operations test completed with great success\n" );

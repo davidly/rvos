@@ -22,7 +22,7 @@ long portable_filelen( FILE * fp )
     printf( "file length from ftell: %ld\n", len );
     fseek( fp, current, SEEK_SET );
     return len;
-} 
+} //portable_filelen
 
 void read_and_validate( long offset, int chunkLen, FILE * fp )
 {
@@ -53,9 +53,9 @@ void read_and_validate( long offset, int chunkLen, FILE * fp )
         else
         {
             if ( 0 != acbuf512[ 0 ] )
-                printf( "data at offset %d isn't a 0\n", offset );
+                printf( "data at offset %ld isn't a 0\n", offset );
             if ( 0 != acbuf512[ 511 ] )
-                printf( "data at offset %d isn't a 0\n", offset + 511 );
+                printf( "data at offset %ld isn't a 0\n", offset + 511 );
         }
     }
 } /*read_and_validate*/

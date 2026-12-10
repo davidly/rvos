@@ -1,7 +1,9 @@
 #include <stdio.h>
 #include <stdint.h>
 #include <cstring>
+#include <string.h>
 #include <unistd.h>
+#include <stdlib.h>
 
 #ifndef _countof
 #define _countof( X ) ( sizeof( X ) / sizeof( X[0] ) )
@@ -40,13 +42,16 @@ template <class T> void validate_array( T * a, size_t c )
 
     uint64_t ones = one_bits( 8 * sizeof( T ) );
     uint64_t result = (uint64_t) sum & ones;
-    printf( "sum: %#llx\n", result );
+    if ( 8 == sizeof( T ) )
+        printf( "sum: %#llx\n", result );
+    else
+        printf( "sum: %#x\n", (uint32_t) result );
 } //validate_array
 
 template <class T> void test_array( T * a, size_t c )
 {
     for ( size_t i = 0; i < c; i++ )
-        a[ i ] = (T) ( i - ( c / 2 ) );
+        a[ i ] = (T) ( (T) i - ( (T) c / 2 ) );
 
     validate_array( a, c );
 } //test_array
@@ -73,9 +78,9 @@ static char * appendHexWord( char * p, uint16_t val )
 
 void ShowBinaryData( uint8_t * pData, uint32_t length, uint32_t indent )
 {
-    int64_t offset = 0;
-    int64_t beyond = length;
-    const int64_t bytesPerRow = 32;
+    int32_t offset = 0;
+    int32_t beyond = length;
+    const int32_t bytesPerRow = 32;
     uint8_t buf[ bytesPerRow ];
     char acLine[ 200 ];
 
@@ -90,13 +95,13 @@ void ShowBinaryData( uint8_t * pData, uint32_t length, uint32_t indent )
         *pline++ = ' ';
         *pline++ = ' ';
 
-        int64_t end_of_row = offset + bytesPerRow;
-        int64_t cap = ( end_of_row > beyond ) ? beyond : end_of_row;
-        int64_t toread = ( ( offset + bytesPerRow ) > beyond ) ? ( length % bytesPerRow ) : bytesPerRow;
+        int32_t end_of_row = offset + bytesPerRow;
+        int32_t cap = ( end_of_row > beyond ) ? beyond : end_of_row;
+        int32_t toread = ( ( offset + bytesPerRow ) > beyond ) ? ( length % bytesPerRow ) : bytesPerRow;
         memcpy( buf, pData + offset, toread );
-        uint64_t extraSpace = 2;
+        uint32_t extraSpace = 2;
 
-        for ( int64_t o = offset; o < cap; o++ )
+        for ( int32_t o = offset; o < cap; o++ )
         {
             pline = appendHexByte( pline, buf[ o - offset ] );
             *pline++ = ' ';
@@ -108,12 +113,12 @@ void ShowBinaryData( uint8_t * pData, uint32_t length, uint32_t indent )
             }
         }
 
-        uint64_t spaceNeeded = extraSpace + ( ( bytesPerRow - ( cap - offset ) ) * 3 );
+        uint32_t spaceNeeded = extraSpace + ( ( bytesPerRow - ( cap - offset ) ) * 3 );
 
-        for ( uint64_t sp = 0; sp < ( 1 + spaceNeeded ); sp++ )
+        for ( uint32_t sp = 0; sp < ( 1 + spaceNeeded ); sp++ )
             *pline++ = ' ';
 
-        for ( int64_t o = offset; o < cap; o++ )
+        for ( int32_t o = offset; o < cap; o++ )
         {
             char ch = buf[ o - offset ];
 
@@ -137,14 +142,14 @@ void test_many()
     for ( size_t i = 0; i < _countof( amany ); i++ )
     {
         SMany & m = amany[ i ];
-        m.ui8 = i;
-        m.ui64 = i * 8;
-        m.ui16 = i * 2;
-        m.ui32 = i * 4;
+        m.ui8 = (uint8_t) i;
+        m.ui64 = (uint64_t) i * 8;
+        m.ui16 = (uint16_t) i * 2;
+        m.ui32 = (uint32_t) i * 4;
         m.i8 = - (int8_t) i;
-        m.i64 = - (int64_t) ( i * 8 );
-        m.i16 = - (int16_t) ( i * 2 );
-        m.i32 = - (int32_t) ( i * 4 );
+        m.i64 = - (int64_t) i * 8;
+        m.i16 = - (int16_t) i * 2;
+        m.i32 = - (int32_t) i * 4;
     }
 
     memset( amany_before, 0, sizeof( amany_before ) );
@@ -155,22 +160,46 @@ void test_many()
         SMany & m = amany[ i ];
 
         if ( m.ui8 != i )
-            printf( "i %u, ui8 is %llu, not %llu\n", (int) i, (uint64_t) m.ui8, (uint64_t) i );
-        if ( m.ui64 != i * 8 )
-            printf( "i %u, ui64 is %llu, not %llu\n", (int) i, (uint64_t) m.ui64, (uint64_t) i * 8 );
-        if ( m.ui16 != i * 2 )
-            printf( "i %u, ui16 is %llu, not %llu\n", (int) i, (uint64_t) m.ui16, (uint64_t) i * 2 );
-        if ( m.ui32 != i * 4 )
-            printf( "i %u, ui32 is %llu, not %llu\n", (int) i, (uint64_t) m.ui32, (uint64_t) i * 4 );
+        {
+            printf( "error: i %u, ui8 is %llu, not %llu\n", (int) i, (uint64_t) m.ui8, (uint64_t) i );
+            exit( 1 );
+        }
+        if ( m.ui64 != (uint64_t) i * 8 )
+        {
+            printf( "error: i %u, ui64 is %llu, not %llu\n", (int) i, (uint64_t) m.ui64, (uint64_t) i * 8 );
+            exit( 1 );
+        }
+        if ( m.ui16 != (uint16_t) i * 2 )
+        {
+            printf( "error: i %u, ui16 is %llu, not %llu\n", (int) i, (uint64_t) m.ui16, (uint64_t) i * 2 );
+            exit( 1 );
+        }
+        if ( m.ui32 != (uint32_t) i * 4 )
+        {
+            printf( "error: i %u, ui32 is %llu, not %llu\n", (int) i, (uint64_t) m.ui32, (uint64_t) i * 4 );
+            exit( 1 );
+        }
 
         if ( m.i8 != - (int8_t) i )
-            printf( "i %u, i8 is %lld, not %lld\n", (int) i, (int64_t) m.i8, - (int64_t) i );
+        {
+            printf( "error: i %u, i8 is %lld, not %lld\n", (int) i, (int64_t) m.i8, - (int64_t) i );
+            exit( 1 );
+        }
         if ( m.i64 != - (int64_t) i * 8 )
-            printf( "i %u, i64 is %lld, not %lld\n", (int) i, (int64_t) m.ui64, - (int64_t) i * 8 );
+        {
+            printf( "error: i %u, i64 is %lld, not %lld\n", (int) i, (int64_t) m.ui64, - (int64_t) i * 8 );
+            exit( 1 );
+        }
         if ( m.i16 != - (int16_t) i * 2 )
-            printf( "i %u, i16 is %lld, not %lld\n", (int) i, (int64_t) m.ui16, - (int64_t) i * 2 );
+        {
+            printf( "error: i %u, i16 is %lld, not %lld\n", (int) i, (int64_t) m.ui16, - (int64_t) i * 2 );
+            exit( 1 );
+        }
         if ( m.i32 != - (int32_t) i * 4 )
-            printf( "i %u, i32 is %lld, not %lld\n", (int) i, (int64_t) m.ui32, - (int64_t) i * 4 );
+        {
+            printf( "error: i %u, i32 is %lld, not %lld\n", (int) i, (int64_t) m.ui32, - (int64_t) i * 4 );
+            exit( 1 );
+        }
     }
 
     ShowBinaryData( (uint8_t *) amany, sizeof( amany ), 4 );
@@ -184,7 +213,7 @@ void test_static() // demonstrate endianness
     char * p = (char *) adata;
 
     for ( i = 0; i < ( sizeof( adata ) / sizeof( adata[0] ) ); i++ )
-        printf( "element %d: %ld = %u %u %u %u\n", i, adata[ i ],
+        printf( "element %d: %u = %u %u %u %u\n", i, adata[ i ],
                 * ( (uint8_t *) ( & adata[ i ] ) + 0 ),
                 * ( (uint8_t *) ( & adata[ i ] ) + 1 ),
                 * ( (uint8_t *) ( & adata[ i ] ) + 2 ),

@@ -21,39 +21,39 @@ void reverse( char str[], int length )
         end--;
     }
 } //reverse
- 
+
 char * i64toa( int64_t num, char * str, int base )
 {
     int i = 0;
     bool isNegative = false;
- 
+
     if ( 0 == num )
     {
         str[i++] = '0';
         str[i] = '\0';
         return str;
     }
- 
+
     if ( num < 0 && 10 == base )
     {
         isNegative = true;
         num = -num;
     }
- 
+
     while ( 0 != num )
     {
         int rem = num % base;
         str[i++] = (rem > 9)? (rem-10) + 'a' : rem + '0';
         num = num/base;
     }
- 
+
     if (isNegative)
         str[i++] = '-';
- 
+
     str[i] = '\0';
- 
+
     reverse( str, i );
- 
+
     return str;
 } //i64toa
 
@@ -129,6 +129,7 @@ template <class T> T test( T & min, T & max )
 
 #pragma GCC pop_options
 
+#ifdef __SIZEOF_INT128__
 void validate_128mul()
 {
     // the gnu compiler generates mulhu for each of these, not mulh or mulhsu
@@ -182,47 +183,48 @@ void validate_128mul()
         printf( "failure 7: c: %llx %llx = %lld\n", (uint64_t) ( c >> 64) , (uint64_t) c, (int64_t) c );
 } // validate_128mul
 
+#endif
+
 template <class T> void show_result( const char *text, T x )
 {
-    printf( "%s result: %ld\n", text, x );
+    printf( "%s result: %lld\n", text, (long long) x );
 } //show_result
 
-extern "C" int main()
+int main( int argc, char * argv[] )
 {
-    validate_128mul();
-
     int8_t i8min = -127, i8max = 127;
     int8_t i8 = test( i8min, i8max );
-    show_result( "int8_t", (int64_t) i8 );
+    show_result( "int8_t", (int32_t) i8 );
 
     uint8_t ui8min = 0, ui8max = 255;
     uint8_t u8 = test( ui8min, ui8max );
-    show_result( "uint8_t", (uint64_t) u8 );
+    show_result( "uint8_t", (uint32_t) u8 );
 
     int16_t i16min = -228, i16max = 227;
     int16_t i16 = test( i16min, i16max );
-    show_result( "int16_t", (int64_t) i16 );
+    show_result( "int16_t", (int32_t) i16 );
 
     uint16_t ui16min = 0, ui16max = 300;
     uint16_t u16 = test( ui16min, ui16max );
-    show_result( "uint16_t", (uint64_t) u16 );
+    show_result( "uint16_t", (uint32_t) u16 );
 
     int32_t i32min = -228, i32max = 227;
     int32_t i32 = test( i32min, i32max );
-    show_result( "int32_t", (int64_t) i32 );
+    show_result( "int32_t", (int32_t) i32 );
 
     uint32_t ui32min = 0, ui32max = 300;
     uint32_t u32 = test( ui32min, ui32max );
-    show_result( "uint32_t", (uint64_t) u32 );
+    show_result( "uint32_t", (uint32_t) u32 );
 
     int64_t i64min = -228, i64max = 227;
     int64_t i64 = test( i64min, i64max );
-    show_result( "int64_t", (int64_t) i64 );
+    show_result( "int64_t", (int32_t) i64 );
 
     uint64_t ui64min = 0, ui64max = 300;
     uint64_t u64 = test( ui64min, ui64max );
-    show_result( "uint64_t", (uint64_t) u64 );
+    show_result( "uint64_t", (uint32_t) u64 );
 
+#ifdef __SIZEOF_INT128__
     __int128 i128min = -228, i128max = 227;
     __int128 i128 = test( i128min, i128max );
     show_result( "int128_t", (int64_t) i128 );
@@ -230,6 +232,9 @@ extern "C" int main()
     unsigned __int128 ui128min = 0, ui128max = 300;
     unsigned __int128 u128 = test( ui128min, ui128max );
     show_result( "uint128_t", (uint64_t) u128 );
+
+    validate_128mul();
+#endif
 
     printf( "end of the app\n" );
     return 0;

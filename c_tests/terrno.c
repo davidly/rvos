@@ -44,6 +44,6 @@ int main( int argc, char * argv[] )
 
     printf( "errno opening a file for read with invalid open flags: %d (22 invalid argument expected)\n", errno );
 
-    printf( "success\n" );
+    printf( "errno test completed with great success\n" );
     return 0;
 } //main

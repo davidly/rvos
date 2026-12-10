@@ -9,7 +9,7 @@
           "segments": [
             {
               "kind": "matrix",
-              "apps": "tcmp t e printint sieve simple tmuldiv tpi ts tarray tbits trw trw2 tmmap tstr tdir fileops ttime tm glob tap tsimplef tphi tf ttt td terrno t_setjmp tex mm tao pis ttypes nantst sleeptm tatomic lenum tregex trename nqueens fopentst termiosf taux",
+              "apps": "tcmp t e printint sieve simple tmuldiv tpi ts tarray tbits trw trw2 tmmap tstr tdir fileops ttime tm glob tap tsimplef tphi tf ttt td terrno t_setjmp tex mm tao pis ttypes nantst sleeptm tatomic lenum tregex trename nqueens fopentst termiosf taux fact hidave mandle mm_old nq1d tfo tld tpopcnt tprintf triangle tunwind",
               "compilers": [
                 "bin"
               ],
@@ -261,6 +261,9 @@
           ],
           "fileops": [
             "fileops.dat"
+          ],
+          "tfo": [
+            "tfo.txt"
           ],
           "fopentst": [
             "fopentst.txt"

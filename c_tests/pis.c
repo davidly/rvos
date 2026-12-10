@@ -4,6 +4,7 @@
 #include <cfloat>
 #include <assert.h>
 #include <new>
+#include <stdlib.h>
 
 using namespace std;
 
@@ -37,7 +38,7 @@ double fpart( double x )
 
 double eps( double d )
 {
-    double n = std::nextafter( d, DBL_MAX );
+    double n = nextafter( d, DBL_MAX );
     double r = n - d;
 
     //printf( "  n %.*lf eps of %.*lf is %.*lf\n", 20, n, 20, d, 20, r );
@@ -112,7 +113,9 @@ int pi_digit( size_t n )
     double r = 16.0 * f;
     int x = (int) r;
 
-    //printf( "resulting sum %lf, f %lf, r %lf, x: %d\n", sum, f, r, x );
+    if ( x < 0 || x > 15 )
+        printf( "resulting sum %lf, f %lf, r %lf, x: %d\n", sum, f, r, x );
+
     assert( x >= 0 && x <= 15 );
     return x;
 } //pi_digit
@@ -150,7 +153,7 @@ int main( int argc, char * argv[] )
         countGenerated = 128 * countGenerated128;
     }
 
-    printf( "startingOffset128: %lld, startingOffset: %lld, countGenerated128 %lld, countGenerated %lld\n", 
+    printf( "startingOffset128: %zd, startingOffset: %zd, countGenerated128 %zd, countGenerated %zd\n",
             startingOffset128, startingOffset, countGenerated128, countGenerated );
 
     size_t bufsize = 1 + countGenerated;
@@ -161,7 +164,7 @@ int main( int argc, char * argv[] )
     size_t startInChunks = ( startingOffset128 * 128 ) / chunkSize;
     size_t limitInChunks = ( startInChunks + ( countGenerated128 * 128 ) ) / chunkSize;
 
-    printf( "startInChunks: %lld, limitInChunks %lld\n", startInChunks, limitInChunks );
+    printf( "startInChunks: %zd, limitInChunks %zd\n", startInChunks, limitInChunks );
 
     size_t complete = 0;
     size_t generatedChunks = countGenerated128 * 129 / chunkSize;
@@ -197,7 +200,7 @@ int main( int argc, char * argv[] )
             "7efb2a98a1f1651d39af017666ca593e82430e888cee8619456f9fb47d84a5c33b8b5ebee06f75d885c1"
             "2073401a449f56c16aa64ed3aa62363f77061bfedf72429b023d37d0d724d00a1248db0fead349f1c09b"
             "075372c980991b7b";
-    
+
         if ( countGenerated128 >= 8 && strncmp( ac, Julia1k, 1024 ) )
             printf( "results 1k don't match Julia!\n" );
         else if ( strncmp( ac, Julia1k, 128 ) )

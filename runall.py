@@ -20,6 +20,7 @@ import re
 import shlex
 import shutil
 import signal
+import struct
 import subprocess
 import sys
 import tempfile
@@ -31,7 +32,7 @@ OPTS = ['0', '1', '2', '3', 'fast']
 CODEGENS = ['6', '8', 'a', 'd', '3', 'i', 'I', 'm', 'o', 'r', 'x']
 # These programs mutate/read shared fixtures, enumerate directories, change the
 # terminal, or measure elapsed time. Drain the worker pool before running them.
-SERIAL_APPS = set('mysort trw trw2 tmmap tdir fileops ff fopentst trename ba glob lenum tfo tenv sleeptm ttime termiosf unformatted arrays complexmath recursion characters'.split())
+SERIAL_APPS = set('mysort trw trw2 tmmap tdir fileops ff fopentst trename ba glob lenum tfo tenv sleeptm ttime unformatted arrays complexmath recursion characters'.split())
 HOST_FOLDERS = {'armos': 'armos', 'rvos': 'rvos', 'm68': 'm68',
                 'sparcos': 'sparcos', 'x64os': 'x64os', 'x32os': 'x64os'}
 
@@ -64,6 +65,9 @@ class Case:
     reads: tuple = ()
     writes: tuple = ()
     timing: bool = False
+    priority: int = 0
+    optional: bool = False
+    build_hint: str = ''
 
 
 def words(value):
@@ -75,8 +79,8 @@ def expected_exit(profile, app, suite):
         return 0
     if app == 'simple': return 1
     if app == 'tap': return 1202
-    if app == 'hidave' or (app == 'glob' and profile in ('m68', 'sparcos')): return 37
-    if app == 't_setjmp' and profile in ('sparcos', 'x64os', 'x32os'):
+    if app in ('hidave', 'glob'): return 37
+    if app == 't_setjmp':
         return 642
     return 0
 
@@ -94,6 +98,7 @@ def make_cases(profile, root):
                                          for resource in words(resources)})) or ('filesystem',)
 
     def add(case, segment):
+        case.priority = segment.get('priority', 0)
         # Scripts need an explicit opt-in plus an audited app policy before
         # losing their barrier. Explicit serial=True always stays exclusive.
         script = any(step.script for step in case.steps)
@@ -113,9 +118,12 @@ def make_cases(profile, root):
         result.append(case)
 
     for suite in profile['suites']:
+        first_case = len(result)
         sid = suite['id']
+        suite_opts = suite.get('opts', [''])
         for segment in suite['segments']:
             kind = segment['kind']
+            opts = segment.get('opts', suite_opts)
             if kind == 'script':
                 add(Case(sid + '/runall', sid, suite.get('cwd', '.'),
                     [Step(script=segment.get('script', 'runall'), transcript=segment['transcript'])],
@@ -128,17 +136,22 @@ def make_cases(profile, root):
                         serial=True, app=folder, phase=segment.get('phase', 0)), segment)
                 continue
             if kind == 'once':
-                add(Case(segment['name'], sid, segment.get('cwd', suite.get('cwd', '.')),
-                    [Step(binary=segment['binary'], args=segment.get('args', []),
-                          label=segment.get('label', ''), stdin=segment.get('stdin', ''),
-                          emulator_args=segment.get('emulator_args', []), expected=segment.get('expected', 0))],
-                    serial=segment.get('serial', True), app=segment['name'], phase=segment.get('phase', 0)), segment)
+                for opt in opts:
+                    app = segment['name']
+                    name = '/'.join((sid, 'bin' + opt, app)) if opt else app
+                    binary = segment['binary'].replace('{opt}', opt)
+                    add(Case(name, sid, segment.get('cwd', suite.get('cwd', '.')),
+                        [Step(binary=binary, args=segment.get('args', []),
+                              label=segment.get('label', ''), stdin=segment.get('stdin', ''),
+                              emulator_args=segment.get('emulator_args', []), expected=segment.get('expected', 0))],
+                        serial=segment.get('serial', True), app=app, opt=opt,
+                        phase=segment.get('phase', 0)), segment)
                 continue
             apps = words(segment['apps'])
             for app in apps:
                 if segment.get('if_source') and not (root / segment['if_source'].format(app=app)).is_file():
                     continue
-                for opt in segment.get('opts', ['']):
+                for opt in opts:
                     compilers = segment.get('compilers', [''])
                     special = segment.get('special', False)
                     # A BASIC group owns its unlabelled code-generation output;
@@ -160,7 +173,7 @@ def make_cases(profile, root):
                                 if profile.get('args_environment'):
                                     extra = ['-e:solo=iu;group=i-dle']
                         steps.append(Step(binary, args, label, stdin, extra,
-                                          expected_exit(profile['name'], app, sid)))
+                                          segment.get('expected', expected_exit(profile['name'], app, sid))))
                     if special and app == 'ba':
                         for codegen in CODEGENS:
                             for compiler in segment.get('codegen_compilers', compilers):
@@ -179,6 +192,9 @@ def make_cases(profile, root):
                             add(Case(name, sid, suite.get('cwd', '.'), [step],
                                 serial=app in SERIAL_APPS or segment.get('serial', False),
                                 terminal=app == 'termiosf', app=app, opt=opt, phase=segment.get('phase', 0)), segment)
+        for case in result[first_case:]:
+            case.optional = suite.get('optional', False)
+            case.build_hint = suite.get('build_hint', '')
     output_order = {suite: i for i, output in enumerate(profile['outputs']) for suite in output['suites']}
     result.sort(key=lambda c: (output_order[c.suite], c.phase))
     names = [c.name for c in result]
@@ -264,6 +280,8 @@ RUNTIME_FIELDS = tuple((re.compile(pattern), replacement) for pattern, replaceme
     (r'\s*[\d,]+(?:\.\d+)? (milliseconds|microseconds(?: \(-?\d+\))?|ms for \d+ iterations)\s*', r'<elapsed> \1'),
     (r'(serial runtime:\s*)\d+(?:\.\d+)?(?:ns|[uµμ]s|ms|s)', r'\1<elapsed>'),
     (r'(\s*(?:dictionary|generate|render|total ms):\s*)\d+', r'\1<elapsed>'),
+    (r'\s*[\d,]+ milliseconds total including [\d,]+ loading\+creating dictionary, [\d,]+ generating, [\d,]+ printing\s*',
+     r'<elapsed> milliseconds total including <elapsed> loading+creating dictionary, <elapsed> generating, <elapsed> printing'),  # an -t
     (r'(\s*\d+\s+AT_(?:RANDOM|EXECFN|PLATFORM)\s+(?:16-byte|string) address\s+)0x[0-9a-fA-F]+(.*)', r'\1<address>\2'),
     (r'(\s*[rwx-]{9}\s+\d+\s+)\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}(\s+<checkout>/c_tests/ff\.c)', r'\1<mtime>\2'),
 ))
@@ -271,10 +289,120 @@ RUNTIME_FIELDS = tuple((re.compile(pattern), replacement) for pattern, replaceme
 
 # Only deployment-specific prefixes are removed; guest-relative filenames remain
 # significant (including the executable named in AT_EXECFN).
-CHECKOUT_PREFIX = re.compile(r'/(?:Users|home)/[^/\s"\']+/(?:OneDrive|github)/(?:armos|rvos|sparcos|m68|x64os)/')
+CHECKOUT_PREFIX = re.compile(r'/github/(?:armos|rvos|sparcos|m68|x64os)/|/(?:Users|home)/[^/\s"\']+/(?:OneDrive|github)/(?:armos|rvos|sparcos|m68|x64os)/')
 TYPE_NAME = r'(?:u?int(?:8|16|32|64|128)|float|double|ldouble)'
 TYPE_SUMS = re.compile(r'(cast|overflow):types(' + TYPE_NAME + r')\+(' + TYPE_NAME +
                        r'),size(\d+),sumA([^,]+),sumB([^,]+),sumC([^,]+)')
+
+
+def elf_compiler(path):
+    """Read the guest ELF .comment without a host readelf or compiler dependency."""
+    data = path.read_bytes()
+    if data[:4] != b'\x7fELF' or len(data) < 64 or data[4] not in (1, 2) or data[5] not in (1, 2):
+        raise ValueError('Missing or invalid ELF compiler metadata: ' + str(path))
+    endian = '<' if data[5] == 1 else '>'
+    wide = data[4] == 2
+    offset = struct.unpack_from(endian + ('Q' if wide else 'I'), data, 40 if wide else 32)[0]
+    size, count, names_index = struct.unpack_from(endian + 'HHH', data, 58 if wide else 46)
+    layout = endian + ('IIQQQQIIQQ' if wide else 'IIIIIIIIII')
+    def section(index):
+        if size < struct.calcsize(layout) or offset + (index + 1) * size > len(data):
+            raise ValueError('Invalid ELF section table: ' + str(path))
+        return struct.unpack_from(layout, data, offset + index * size)
+    # Extended section counts and string-table indexes are defined in section 0.
+    if not count: count = section(0)[5]
+    if names_index == 0xffff: names_index = section(0)[6]
+    if names_index >= count or count > len(data) // max(size, 1):
+        raise ValueError('Invalid ELF section indexes: ' + str(path))
+    def contents(header):
+        start, length = header[4:6]
+        if start + length > len(data):
+            raise ValueError('Invalid ELF section bounds: ' + str(path))
+        return data[start:start + length]
+    names = contents(section(names_index))
+    comments = []
+    for i in range(count):
+        header = section(i)
+        if names[header[0]:].split(b'\0', 1)[0] == b'.comment':
+            comments.extend(x.decode('utf-8', errors='replace').strip()
+                            for x in contents(header).split(b'\0') if x)
+    # GCC startup objects also appear in Clang executables. Prefer the actual
+    # Clang producer; retain its distributor/build string to avoid conflating forks.
+    clang = sorted(set(x for x in comments if re.search(r'\bclang version \d', x)))
+    if len(clang) == 1: return clang[0]
+    if clang: raise ValueError('Ambiguous guest Clang versions: ' + str(path))
+    gcc = sorted(set(re.search(r'^GCC: .*? (\d+\.\d+(?:\.\d+)?)$', x)[1]
+                     for x in comments if re.search(r'^GCC: .*? (\d+\.\d+(?:\.\d+)?)$', x)))
+    if len(gcc) == 1: return 'GCC ' + gcc[0]
+    raise ValueError('Missing or ambiguous guest compiler version: ' + str(path))
+
+
+def closest_compiler(identity, references):
+    """Prefer the exact producer, then a unique nearby release in its compiler family."""
+    if identity in references:
+        return identity
+
+    def version(tag):
+        match = re.match(r'^(GCC |.*?clang version )(\d+)\.(\d+)(?:\.(\d+))?\b', tag)
+        if not match:
+            return None
+        producer, major, minor, patch = match.groups()
+        family = 'GCC' if producer == 'GCC ' else 'Clang'
+        return family, (int(major), int(minor), int(patch or 0)), producer
+
+    actual = version(identity)
+    if actual is None:
+        return None
+    family, release, producer = actual
+    ranked = []
+    for tag in references:
+        candidate = version(tag)
+        if candidate is None or candidate[0] != family or candidate[1][0] != release[0]:
+            continue
+        _, candidate_release, candidate_producer = candidate
+        distance = tuple(abs(a - b) for a, b in zip(release, candidate_release))
+        ranked.append((distance, candidate_producer != producer, tag))
+    ranked.sort()
+    if ranked and (len(ranked) == 1 or ranked[0][:2] != ranked[1][:2]):
+        return ranked[0][2]
+    return None
+
+
+def compiler_reference(root, output, reference, cases):
+    """Overlay only verified compiler-sensitive cases on the shared reference."""
+    manifest_name = output.get('compiler_references')
+    if not manifest_name: return reference, []
+    manifest = json.loads(gzip.decompress((root / manifest_name).read_bytes()))
+    if manifest.get('version') != 1: raise ValueError('Unsupported compiler reference manifest')
+    identities = []
+    for binary, entry in manifest['cases'].items():
+        steps = [(case, step) for case in cases for step in case.steps
+                 if not step.script and (Path(case.cwd) / step.binary).as_posix() == binary]
+        if len(steps) != 1:
+            raise ValueError('Compiler reference must identify exactly one test: ' + binary)
+        case, step = steps[0]
+        if case.opt != entry['optimization']:
+            raise ValueError('Compiler reference optimization mismatch: ' + binary)
+        identity = elf_compiler(root / binary)
+        selected = closest_compiler(identity, entry['compilers'])
+        if selected is None:
+            raise ValueError('No validated compiler reference for %s: %s (-O%s). '
+                             'Verify its output independently before adding a reference.' %
+                             (binary, identity, case.opt))
+        choice = entry['compilers'][selected]
+        label = step.label + '\n'
+        start = reference.find(label)
+        if start < 0 or (start and reference[start - 1] != '\n') or reference.count(label) != 1:
+            raise ValueError('Missing or duplicate reference label: ' + step.label)
+        end = reference.find(entry['next_label'] + '\n', start + len(label))
+        if end < 0: raise ValueError('Missing reference boundary after: ' + step.label)
+        replacement = choice['output']
+        if replacement is not None:
+            reference = reference[:start + len(label)] + replacement + reference[end:]
+        identities.append({'binary': binary, 'compiler': identity, 'reference_compiler': selected,
+                           'optimization': case.opt,
+                           'sha256': hashlib.sha256((root / binary).read_bytes()).hexdigest()})
+    return reference, identities
 
 
 def portable_runtime_line(line):
@@ -333,10 +461,10 @@ def valid_variant_sum(value, right):
     return number > 0
 
 
-def equivalent_numeric_line(expected, actual):
+def equivalent_numeric_line(expected, actual, *, allow_type_variants=True):
     """Tolerate only documented compiler-dependent ttypes fields and Rust f32 display."""
     a, b = TYPE_SUMS.fullmatch(''.join(expected.split())), TYPE_SUMS.fullmatch(''.join(actual.split()))
-    if a and b and a.groups()[:4] == b.groups()[:4]:
+    if allow_type_variants and a and b and a.groups()[:4] == b.groups()[:4]:
         op, left, right, size = a.groups()[:4]
         # ttypes.c deliberately invokes signed overflow and documents that its
         # totals vary by compiler. Limit the exemption to affected sumB pairs;
@@ -357,13 +485,13 @@ def equivalent_numeric_line(expected, actual):
     return bool(a and b and close_printed_float(a[1], b[1], relative=1e-6))
 
 
-def comparison_actual(expected, actual):
+def comparison_actual(expected, actual, *, allow_type_variants=True):
     """Return a diff view; the original transcript remains unchanged on disk."""
     result = list(actual)
     tolerated = 0
     if len(expected) == len(actual):
         for i, (a, b) in enumerate(zip(expected, actual)):
-            if a != b and equivalent_numeric_line(a, b):
+            if a != b and equivalent_numeric_line(a, b, allow_type_variants=allow_type_variants):
                 result[i] = a
                 tolerated += 1
     return result, tolerated
@@ -542,16 +670,22 @@ class Runner:
                 if step.transcript:
                     transcript_path = cwd / step.transcript
                     if transcript_path.is_file() or result['status'] != 'failed':
-                        transcript = transcript_path.read_text(encoding='utf-8', errors='replace')
+                        # Windows redirection can add CR to a guest's CRLF.
+                        transcript = transcript_path.read_bytes().replace(b'\r\r\n', b'\r\n').decode('utf-8', errors='replace')
                         result['stdout'] += '\n'.join(normalize(transcript)) + '\n'
                         record['transcript'] = str(transcript_path)
                 if 'hard termination!!!' in (result['stdout'] + result['stderr']).lower():
                     result.update(status='failed', reason='Emulator hard termination')
             except (OSError, ValueError) as e:
-                # Missing tests are errors unless explicitly requested otherwise;
-                # missing emulators, scripts, and fixtures always remain errors.
+                # Missing tests are errors unless explicitly requested otherwise or
+                # their suite is optional (it may be unbuilt on this host). Missing
+                # emulators, scripts, and fixtures always remain errors.
                 missing_binary = isinstance(e, FileNotFoundError) and str(e).startswith('Missing test binary:')
-                result.update(status='skipped' if missing_binary and self.args.skip_missing else 'failed', reason=str(e))
+                optional_missing = missing_binary and case.optional
+                result.update(status='skipped' if missing_binary and (self.args.skip_missing or case.optional) else 'failed', reason=str(e))
+                if optional_missing:
+                    result.update(prerequisite=True, reason=('Optional %s test is not built: %s. %s' %
+                                  (case.suite, step.binary, case.build_hint)).rstrip())
                 break
         result['seconds'] = round(time.monotonic() - start, 6)
         return result
@@ -584,15 +718,14 @@ def execute(cases, runner, jobs, progress_offset=0, progress_total=None):
     def drain(batch):
         waiting = list(batch)
         while waiting or active:
-            blocked = []
-            for index, case in list(waiting):
+            for index, case in sorted(waiting, key=lambda entry: -entry[1].priority):
                 if len(active) >= jobs:
                     break
                 running = [entry[1] for entry in active.values()]
-                # Do not let a later reader overtake a queued writer (or let
-                # writers change the original order of shared-fixture tests).
-                if any(resource_conflict(case, other) for other in running + blocked):
-                    blocked.append(case)
+                # Priority chooses only independent work. Conflicting cases
+                # retain their original order, including queued readers/writers.
+                earlier = [other for other_index, other in waiting if other_index < index]
+                if any(resource_conflict(case, other) for other in running + earlier):
                     continue
                 active[pool.submit(runner.run, case)] = (index, case)
                 waiting.remove((index, case))
@@ -607,9 +740,15 @@ def execute(cases, runner, jobs, progress_offset=0, progress_total=None):
         deferred.clear()
 
     try:
-        batch, deferred = [], []
+        batch, deferred, terminals = [], [], []
         for index, case in enumerate(cases):
-            if case.timing:
+            if (case.terminal and sys.stdin.isatty() and not case.serial
+                    and not case.reads and not case.writes):
+                # Pure terminal checks need exclusive access, not an ordering
+                # barrier. Run them last so later compiler suites can overlap
+                # earlier builds. Results retain their original output slots.
+                terminals.append((index, case))
+            elif case.timing:
                 # These tests need quiet CPUs, but do not change shared state.
                 # Defer them so they do not fragment the parallel work queue.
                 deferred.append((index, case))
@@ -626,6 +765,9 @@ def execute(cases, runner, jobs, progress_offset=0, progress_total=None):
                 batch.append((index, case))
         drain(batch)
         timing_tests(deferred)
+        for index, case in terminals:
+            with preserve_terminal():
+                completed(index, runner.run(case))
     except BaseException:
         runner.stop()
         for future in active:
@@ -667,6 +809,10 @@ def main(argv=None, root=None):
         args.mode = args.outer
     if not math.isfinite(args.timeout) or args.timeout < 0 or args.diff_lines < 0: parser.error('Timeout and diff-lines must be nonnegative')
     profile = config['profiles'][args.variant]
+    windows_gcc16 = (os.name == 'nt' and args.variant == 'm68'
+                     and os.environ.get('M68_GCC_VERSION', '16.2.0') in ('', '16.2.0')
+                     and all((root / 'gcc-16.2.0/bin' / tool).is_file()
+                             for tool in ('m68k-elf-gcc.exe', 'm68k-elf-as.exe')))
     all_cases = make_cases(profile, root)
     cases = all_cases
     suite_names = {s['id'] for s in profile['suites']}
@@ -679,6 +825,7 @@ def main(argv=None, root=None):
     if args.list:
         for c in cases:
             tags = (' [exclusive]' if c.serial else '') + (' [terminal]' if c.terminal else '')
+            if c.priority: tags += ' [priority %d]' % c.priority
             if c.timing: tags += ' [deferred timing]'
             if c.reads: tags += ' [reads ' + ', '.join(c.reads) + ']'
             if c.writes: tags += ' [writes ' + ', '.join(c.writes) + ']'
@@ -696,13 +843,38 @@ def main(argv=None, root=None):
     try:
         with checkout_lock(root):
             runner = Runner(root, command, args)
+            run_stamp = datetime.datetime.now().astimezone().isoformat()
+            combined = None
+            if profile.get('scheduling', {}).get('combine_outputs', False):
+                # Audited early suites run before directory readers that must
+                # see their completed filesystem state. Output order stays original.
+                early = profile['scheduling'].get('start_first_suites', [])
+                execution_cases = sorted(cases, key=lambda c: early.index(c.suite)
+                                         if c.suite in early else len(early))
+                combined = execute(execution_cases, runner, args.jobs)
+                by_name = {r['name']: r for r in combined}
+                combined = [by_name[c.name] for c in cases]
             for output in profile['outputs']:
                 chosen = [c for c in cases if c.suite in output['suites']]
                 if not chosen: continue
-                stamp = datetime.datetime.now().astimezone().isoformat()
-                group = execute(chosen, runner, args.jobs, progress_offset=len(results), progress_total=len(cases))
+                stamp = run_stamp if combined is not None else datetime.datetime.now().astimezone().isoformat()
+                if combined is None:
+                    group = execute(chosen, runner, args.jobs, progress_offset=len(results), progress_total=len(cases))
+                else:
+                    group = [r for r in combined if r['suite'] in output['suites']]
                 results.extend(group)
-                transcript = stamp + '\n' + ''.join(r['stdout'] for r in group) + datetime.datetime.now().astimezone().isoformat() + '\n'
+                end_stamp = datetime.datetime.now().astimezone().isoformat()
+                baseline_opts = output.get('baseline_opts')
+                sections = []
+                baseline_sections = []
+                for case, result in zip(chosen, group):
+                    stdout = result['stdout']
+                    if not baseline_opts or case.opt in baseline_opts:
+                        baseline_sections.append(stdout)
+                    if baseline_opts and case.opt and stdout:
+                        stdout = '=== ' + case.name + ' ===\n' + stdout
+                    sections.append(stdout)
+                transcript = stamp + '\n' + ''.join(sections) + end_stamp + '\n'
                 destination = output_root / output['path']
                 atomic_write(destination, transcript)
                 errors = ''.join('=== ' + r['name'] + ' ===\n' + r['stderr'] for r in group if r['stderr'])
@@ -715,7 +887,7 @@ def main(argv=None, root=None):
                 if compare and complete and unavailable:
                     print('Baseline comparison skipped for %s: missing prerequisite for %s' % (output['path'], ', '.join(r['name'] for r in unavailable)))
                 elif compare and complete:
-                    linux_baseline = output.get('linux_baseline') if sys.platform == 'linux' else None
+                    linux_baseline = output.get('linux_baseline') if sys.platform == 'linux' or windows_gcc16 else None
                     baseline_name = linux_baseline or output['baseline']
                     baseline = root / baseline_name
                     if not baseline.is_file():
@@ -725,17 +897,36 @@ def main(argv=None, root=None):
                         opener = gzip.open if baseline.suffix == '.gz' else open
                         with opener(baseline, 'rt', encoding='utf-8', errors='replace') as reference:
                             reference_text = reference.read()
-                        actual_text = transcript.replace(root.as_posix() + '/', '<checkout>/') if linux_baseline else transcript
+                        try:
+                            reference_text, compilers = compiler_reference(root, output, reference_text, chosen)
+                        except (ValueError, OSError, struct.error, KeyError) as error:
+                            comparisons.append({'baseline': str(baseline), 'matched': False, 'reason': str(error)})
+                            print('Baseline comparison failed: ' + str(error))
+                            continue
+                        if compilers:
+                            print('Compiler references: ' + ', '.join(sorted({
+                                c['compiler'] if c['compiler'] == c['reference_compiler']
+                                else c['compiler'] + ' -> ' + c['reference_compiler'] for c in compilers
+                            })))
+                        actual_text = stamp + '\n' + ''.join(baseline_sections) + end_stamp + '\n'
+                        # Linux baselines, and outputs that opt in, store the checkout as a placeholder.
+                        if linux_baseline or output.get('checkout_placeholder', False):
+                            checkout = root.as_posix()
+                            actual_text = actual_text.replace(checkout + '/', '<checkout>/')
+                            if root.drive:
+                                # M68 guest output can omit the Windows drive prefix.
+                                actual_text = actual_text.replace(checkout[len(root.drive):] + '/', '<checkout>/')
                         whitespace = output.get('whitespace', 'exact')
                         ignore_lines = output.get('ignore_lines', [])
                         normalization = dict(runtime_fields=True, ignore_blank_lines=output.get('ignore_blank_lines', False))
                         expected = normalize(reference_text, whitespace, ignore_lines, **normalization)
                         actual = normalize(actual_text, whitespace, ignore_lines, **normalization)
-                        actual, tolerated = comparison_actual(expected, actual)
+                        actual, tolerated = comparison_actual(expected, actual, allow_type_variants=not bool(compilers))
                         if tolerated:
                             print('Accepted %d compiler-dependent numeric lines in %s' % (tolerated, output['path']))
                         diff = list(difflib.unified_diff(expected, actual, fromfile=str(baseline), tofile=str(destination), lineterm=''))
-                        comparisons.append({'baseline': str(baseline), 'matched': not diff, 'diff_lines': len(diff), 'tolerated_numeric_lines': tolerated})
+                        comparisons.append({'baseline': str(baseline), 'matched': not diff, 'diff_lines': len(diff), 'tolerated_numeric_lines': tolerated,
+                                            **({'compilers': compilers} if compilers else {})})
                         if diff:
                             atomic_write(Path(str(destination) + '.diff'), '\n'.join(diff) + '\n')
                             print('\n'.join(diff[:args.diff_lines]))

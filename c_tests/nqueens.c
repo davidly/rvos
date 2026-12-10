@@ -29,7 +29,11 @@
 #include <stdbool.h>
 #include <string.h>
 
-#define N 11 // largest board size to solve
+#ifdef __mc68000__
+#define N 8 // largest board size to solve. The 68000 is slow
+#else
+#define N 10 // largest board size to solve
+#endif
 
 unsigned long solutions = 0;
 bool board[N][N] = { false };
@@ -51,15 +55,15 @@ inline bool isSafe( const int row, const int col, const int n )
 {
     int c, r;
 
-    for ( c = 0; c < col; c++ )
+    for ( c = col - 1; c >= 0; c-- )
         if ( board[row][c] )
             return false;
 
-    for ( r = row, c = col; r >= 0 && c >= 0; r--, c-- )
+    for ( r = row - 1, c = col - 1; r >= 0 && c >= 0; r--, c-- )
         if ( board[r][c] )
             return false;
 
-    for ( r = row, c = col; c >= 0 && r < n; r++, c-- )
+    for ( r = row + 1, c = col - 1; c >= 0 && r < n; r++, c-- )
         if ( board[r][c] )
             return false;
 

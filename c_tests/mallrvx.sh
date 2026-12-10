@@ -5,7 +5,8 @@ source "$(dirname -- "$0")/../tools/test-toolchain.sh"
 for arg in tcmp t e printint sieve simple tmuldiv tpi ts tarray tbits trw trw2 tmmap tstr \
            tdir fileops ttime tm glob tap tsimplef tphi tf ttt td terrno t_setjmp tex \
            tprintf pis mm tao ttypes nantst sleeptm tatomic lenum tregex trename \
-           nqueens ff an ba tgets fopentst targs na termiosf wumpus taux;
+           nqueens ff an ba tgets fopentst targs na termiosf wumpus taux \
+           fact hidave mandle mm_old nq1d tfo tld tpopcnt triangle tunwind;
 do
     echo $arg
     for optflag in 0 1 2 3 fast;

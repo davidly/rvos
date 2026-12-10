@@ -2,6 +2,7 @@
 
 #include <stdio.h>
 #include <setjmp.h>
+#include <stdlib.h>
 
 static jmp_buf buf;
 
@@ -18,12 +19,12 @@ void first(void)
 }
 
 int main()
-{   
+{
     if ( ! setjmp( buf ) )
         first();          // when executed, setjmp returns 0
     else                  // when longjmp jumps back, setjmp returns 1
         printf( "back in main\n" ); // prints
 
     printf( "falling out of main\n" );
-    return 0;
+    exit( 642 );
 }

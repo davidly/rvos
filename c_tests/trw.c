@@ -20,7 +20,19 @@ int main()
     int i, j, result;
     long int seek_offset, file_offset;
 
-    int fd = open( "trw.dat", O_CREAT | O_RDWR | O_TRUNC, S_IRWXU | S_IRWXG | S_IRWXO );
+#if 1
+    printf( "O_CREATE %x\n", O_CREAT );
+    printf( "O_RDWR %x\n", O_RDWR );
+    printf( "O_TRUNC %x\n", O_TRUNC );
+    //printf( "S_IRWXU %x\n", S_IRWXU );
+    //printf( "S_IRWXG %x\n", S_IRWXU );
+    //printf( "S_IRWXO %x\n", S_IRWXO );
+#ifndef WATCOM
+    fflush( stdout );
+#endif
+#endif
+
+    int fd = open( "trw.dat", O_CREAT | O_RDWR | O_TRUNC, 0x1ff );
     if ( -1 == fd )
         show_error( "unable to create data file" );
 
@@ -36,6 +48,10 @@ int main()
             show_error( "unable to write to file" );
     }
 
+#ifndef WATCOM
+    fdatasync( fd );
+#endif
+    fsync( fd );
     close( fd );
 
     fd = open( "trw.dat", O_RDONLY );
@@ -44,6 +60,7 @@ int main()
 
     for ( i = 0; i < 4096; i++ )
     {
+        memset( buf, 0x69, buf_bytes );
         result = read( fd, (char *) buf, buf_bytes );
         if ( buf_bytes != result )
         {
@@ -52,18 +69,20 @@ int main()
         }
 
         for ( j = 0; j < BUF_ELEMENTS; j++ )
+        {
             if ( buf[ j ] != i )
             {
-                printf( "j %d, buf[j] %04x, i %d\n", j, buf[j], i );
-                show_error( "data read from file isn't what was expected at point A" );
+                printf( "i %x, j %x, buf[j] %04x\n", i, j, buf[j] );
+                show_error( "data read from file isn't what was expected (should be i) at point A" );
             }
+        }
     }
 
     close( fd );
 
-    fd = open( "trw.dat", O_RDWR ); //WRONLY );
+    fd = open( "trw.dat", O_RDWR );
     if ( -1 == fd )
-        show_error( "unable to open data file write only" );
+        show_error( "unable to open data file read/write" );
 
     for ( i = 0; i < 4096; i++ )
     {
