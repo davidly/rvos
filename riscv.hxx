@@ -13,6 +13,13 @@
 
 #endif // _MSC_VER
 
+// The fast tier is a second instruction loop for common instructions. See run_fast() in riscv.cxx.
+// It jumps to addresses of labels, which MSVC doesn't support. Define RV_NO_FAST_TIER to turn it off.
+
+#if defined( NDEBUG ) && defined( __GNUC__ ) && !defined( RV_NO_FAST_TIER )
+    #define RV_FAST_TIER 1
+#endif
+
 struct RiscV;
 
 // callbacks when instructions are executed
@@ -259,6 +266,13 @@ struct RiscV
     uint64_t past_decoded_data;
 
     void unhandled( void );
+
+#ifdef RV_FAST_TIER
+    uint64_t run_fast( void );
+    bool fast_float( uint32_t op );
+    bool fast_float_csr( uint32_t op );
+    template <typename T> bool fast_atomic( uint32_t op );
+#endif
 
     static uint32_t uncompress_rvc( uint16_t x );
 

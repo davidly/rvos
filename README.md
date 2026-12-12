@@ -678,6 +678,15 @@ be checked without building guest programs:
 python3 -m unittest discover -s tests -p test_runall.py
 ```
 
+Release builds made with g++ or clang++ run common instructions in a second,
+faster instruction loop, `run_fast()` in `riscv.cxx`. Debug and MSVC builds don't.
+Build with `CXXFLAGS=-DRV_NO_FAST_TIER ./mr.sh` to turn it off.
+`tests/test_fast_tier.py` runs random programs through it and the original loop, and
+requires identical registers, flags, memory, and instruction counts.
+`FAST_TIER_PROGRAMS` and `FAST_TIER_SEED` change the number of programs and the seed.
+`tests/fast_tier_fuzz.cxx` describes how to replay the same programs on big-endian
+hosts.
+
 The `f_tests/runall.sh` and `f_tests/runall.bat` launchers select the Fortran suite
 through the same root Python runner.
 

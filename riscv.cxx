@@ -1834,12 +1834,947 @@ void RiscV::unhandled()
     emulator_hard_termination( *this, "opcode not handled:", op );
 } //unhandled
 
+#if defined( RV_FAST_TIER ) && USE_RVCTABLE
+    #define USE_FAST_TIER 1
+#else
+    #define USE_FAST_TIER 0
+#endif
+
+#if USE_FAST_TIER
+
+/*
+    The fast tier: a compact interpreter loop for the instructions that dominate most apps. It's purely an optimization.
+
+    run() calls run_fast(), which executes instructions until it reaches one it doesn't implement. It then stores pc and
+    returns so run() can execute that one instruction (and report it if it's invalid), after which the fast tier resumes.
+    Only run() handles tracing, ending emulation, and syscalls, so g_State can't change while the fast tier is running.
+
+    It's faster than the main loop for these reasons:
+        * pc and decoded fields are locals in host registers. In the main loop they're members, so each is written to memory.
+        * One jump through a table selects the instruction using both the opcode type and funct3.
+        * Each instruction ends with its own jump to the next one. Host CPUs predict many jumps better than one shared jump.
+
+    Finding the length of an instruction looks like it'd be better without a branch, but that's much slower. With a branch,
+    the host CPU predicts the length and starts on the next instruction before it has read this one.
+
+    There is nothing here that isn't also in run(). To add an instruction, implement it there first. Build with -DRV_NO_FAST_TIER
+    to check whether the fast tier is responsible for a bug. Debug builds don't use it, so they validate memory references and
+    the stack for every instruction.
+*/
+
+// Guest memory is little-endian and may be unaligned
+
+#ifdef TARGET_BIG_ENDIAN
+    static always_inlined uint8_t guest_endian( uint8_t x ) { return x; }
+    static always_inlined uint16_t guest_endian( uint16_t x ) { return flip_endian16( x ); }
+    static always_inlined uint32_t guest_endian( uint32_t x ) { return flip_endian32( x ); }
+    static always_inlined uint64_t guest_endian( uint64_t x ) { return flip_endian64( x ); }
+#else
+    template <typename T> static always_inlined T guest_endian( T x ) { return x; }
+#endif
+
+template <typename T> static always_inlined T ld( const uint8_t * p ) { T x; memcpy( &x, p, sizeof( x ) ); return guest_endian( x ); }
+template <typename T> static always_inlined void st( uint8_t * p, T x ) { x = guest_endian( x ); memcpy( p, &x, sizeof( x ) ); }
+
+// fields of an instruction. Immediates are sign-extended.
+
+static always_inlined uint32_t op_rd( uint32_t op ) { return ( op >> 7 ) & 0x1f; }
+static always_inlined uint32_t op_funct3( uint32_t op ) { return ( op >> 12 ) & 7; }
+static always_inlined uint32_t op_rs1( uint32_t op ) { return ( op >> 15 ) & 0x1f; }
+static always_inlined uint32_t op_rs2( uint32_t op ) { return ( op >> 20 ) & 0x1f; } // also the shift amount for slliw, srliw, and sraiw
+static always_inlined uint32_t op_funct7( uint32_t op ) { return op >> 25; }
+
+static always_inlined int64_t i_imm_of( uint32_t op ) { return (int32_t) op >> 20; }
+static always_inlined int64_t u_imm_of( uint32_t op ) { return (int32_t) ( op & 0xfffff000 ); }
+static always_inlined int64_t s_imm_of( uint32_t op ) { return ( ( (int32_t) op >> 25 ) * 32 ) | (int32_t) op_rd( op ); }
+
+static always_inlined int64_t b_imm_of( uint32_t op )
+{
+    return ( ( (int32_t) op >> 31 ) * 4096 ) | (int32_t) ( ( ( op >> 7 ) & 0x1e ) | ( ( op << 4 ) & 0x800 ) | ( ( op >> 20 ) & 0x7e0 ) );
+} //b_imm_of
+
+static always_inlined int64_t j_imm_of( uint32_t op )
+{
+    return ( ( (int32_t) op >> 31 ) * 0x100000 ) | (int32_t) ( ( op & 0xff000 ) | ( ( op >> 9 ) & 0x800 ) | ( ( op >> 20 ) & 0x7fe ) );
+} //j_imm_of
+
+static always_inlined uint64_t fast_mulhu( uint64_t a, uint64_t b )
+{
+    uint64_t high;
+    CMultiply128::mul_u64_u64( a, b, &high );
+    return high;
+} //fast_mulhu
+
+// The functions below return false, without changing anything, for instructions left to run()
+
+template <typename T> always_inlined bool RiscV::fast_atomic( uint32_t op )
+{
+    uint32_t top5 = op >> 27;
+    if ( top5 > 3 )
+        return false;
+
+    uint64_t address = regs[ op_rs1( op ) ];
+    T src = (T) regs[ op_rs2( op ) ];
+    uint8_t * p = membase + address;
+    uint64_t result;
+
+    if ( 3 == top5 ) // sc
+    {
+        bool success = ( sizeof( T ) == reservation_size ) && ( address == reservation_address );
+        reservation_size = 0;
+        if ( success )
+            st<T>( p, src );
+        result = success ? 0 : 1;
+    }
+    else
+    {
+        T val = ld<T>( p );
+        if ( 0 == top5 ) // amoadd
+            st<T>( p, (T) ( val + src ) );
+        else if ( 1 == top5 ) // amoswap
+            st<T>( p, src );
+        else // lr
+        {
+            reservation_address = address;
+            reservation_size = sizeof( T );
+        }
+        result = ( 4 == sizeof( T ) ) ? (uint64_t) (int64_t) (int32_t) val : (uint64_t) val;
+    }
+
+    if ( 0 != op_rd( op ) )
+        regs[ op_rd( op ) ] = result;
+    return true;
+} //fast_atomic
+
+// csrrw and csrrs for fflags, frm, and fcsr
+
+always_inlined bool RiscV::fast_float_csr( uint32_t op )
+{
+    uint32_t csr = op >> 20;
+    if ( csr < 1 || csr > 3 )
+        return false;
+
+    uint32_t old = ( 1 == csr ) ? csr_fflags : ( 2 == csr ) ? csr_frm : ( ( (uint32_t) csr_frm << 5 ) | csr_fflags );
+    uint32_t value = (uint32_t) regs[ op_rs1( op ) ];
+    if ( 2 == op_funct3( op ) )
+        value |= old;
+
+    if ( 2 != csr )
+        csr_fflags = (uint8_t) ( value & 0x1f );
+    if ( 1 != csr )
+        csr_frm = (uint8_t) ( ( ( 2 == csr ) ? value : ( value >> 5 ) ) & 7 );
+
+    if ( 0 != op_rd( op ) )
+        regs[ op_rd( op ) ] = old;
+    return true;
+} //fast_float_csr
+
+// Arithmetic is just for results that round to nearest and aren't NaN, so fflags isn't affected
+
+always_inlined bool RiscV::fast_float( uint32_t op )
+{
+    uint32_t funct3 = op_funct3( op );
+    uint32_t funct7 = op_funct7( op );
+    uint32_t rd = op_rd( op );
+    uint32_t rs1 = op_rs1( op );
+    uint32_t rs2 = op_rs2( op );
+
+    if ( funct7 <= 0xd )
+    {
+        if ( ( funct7 & 2 ) || ( fp_round_nearest != fp_mode( funct3, csr_frm ) ) )
+            return false;
+
+        bool is_double = ( 0 != ( funct7 & 1 ) );
+        double a = is_double ? fregs[ rs1 ].d : get_freg_float( rs1 );
+        double b = is_double ? fregs[ rs2 ].d : get_freg_float( rs2 );
+        double result;
+        uint32_t math = funct7 >> 2;
+        if ( 0 == math )
+            result = a + b;
+        else if ( 1 == math )
+            result = a - b;
+        else if ( 2 == math )
+            result = a * b;
+        else
+            result = a / b;
+
+        if ( isnan( result ) )
+            return false;
+        if ( is_double )
+            fregs[ rd ].d = result;
+        else
+            set_freg_float( rd, (float) result );
+        return true;
+    }
+
+    switch ( funct7 )
+    {
+        case 0x10: // fsgnj.s, fsgnjn.s, and fsgnjx.s
+        case 0x11: // fsgnj.d, fsgnjn.d, and fsgnjx.d
+        {
+            if ( funct3 > 2 )
+                return false;
+            uint64_t a = fregs[ rs1 ].u;
+            uint64_t b = fregs[ rs2 ].u;
+            const uint64_t sign = ( 0x11 == funct7 ) ? UINT64_C( 0x8000000000000000 ) : UINT64_C( 0x80000000 );
+            if ( ( 0x10 == funct7 ) && ( ( UINT32_MAX != (uint32_t) ( a >> 32 ) ) || ( UINT32_MAX != (uint32_t) ( b >> 32 ) ) ) )
+                return false; // an invalid NaN box
+            if ( 1 == funct3 )
+                b = ~b;
+            else if ( 2 == funct3 )
+                b ^= a;
+            fregs[ rd ].u = ( a & ~sign ) | ( b & sign );
+            return true;
+        }
+        case 0x20: // fcvt.s.d
+        case 0x21: // fcvt.d.s
+        {
+            bool narrow = ( 0x20 == funct7 );
+            if ( ( rs2 != ( narrow ? 1 : 0 ) ) || ( narrow && ( fp_round_nearest != fp_mode( funct3, csr_frm ) ) ) )
+                return false;
+            double val = narrow ? fregs[ rs1 ].d : get_freg_float( rs1 );
+            if ( isnan( val ) )
+                return false;
+            if ( narrow )
+                set_freg_float( rd, (float) val );
+            else
+                fregs[ rd ].d = val;
+            return true;
+        }
+        case 0x50: // fle.s, flt.s, and feq.s
+        case 0x51: // fle.d, flt.d, and feq.d
+        {
+            if ( funct3 > 2 )
+                return false;
+            double a = ( 0x51 == funct7 ) ? fregs[ rs1 ].d : get_freg_float( rs1 );
+            double b = ( 0x51 == funct7 ) ? fregs[ rs2 ].d : get_freg_float( rs2 );
+            if ( isnan( a ) || isnan( b ) )
+                return false;
+            if ( 0 != rd )
+                regs[ rd ] = ( 0 == funct3 ) ? ( a <= b ) : ( 1 == funct3 ) ? ( a < b ) : ( a == b );
+            return true;
+        }
+        case 0x61: // fcvt.w.d and fcvt.l.d
+        {
+            uint64_t rm = ( 7 == funct3 ) ? csr_frm : funct3;
+            uint64_t result;
+            if ( 0 == rs2 )
+                result = round_int_from_double<int32_t>( fregs[ rs1 ].d, rm, csr_fflags );
+            else if ( 2 == rs2 )
+                result = round_int_from_double<int64_t>( fregs[ rs1 ].d, rm, csr_fflags );
+            else
+                return false;
+            if ( 0 != rd )
+                regs[ rd ] = result;
+            return true;
+        }
+        case 0x69: // fcvt.d.w, fcvt.d.wu, fcvt.d.l, and fcvt.d.lu
+        {
+            uint64_t val = regs[ rs1 ];
+            if ( 0 == rs2 )
+                fregs[ rd ].d = (double) (int32_t) val;
+            else if ( 1 == rs2 )
+                fregs[ rd ].d = (double) (uint32_t) val;
+            else if ( ( rs2 > 3 ) || ( fp_round_nearest != fp_mode( funct3, csr_frm ) ) )
+                return false;
+            else
+                fregs[ rd ].d = ( 2 == rs2 ) ? (double) (int64_t) val : (double) val;
+            return true;
+        }
+        case 0x70: // fmv.x.w
+        case 0x71: // fmv.x.d
+        {
+            if ( ( 0 != rs2 ) || ( 0 != funct3 ) )
+                return false;
+            uint64_t val = fregs[ rs1 ].u;
+            if ( 0 != rd )
+                regs[ rd ] = ( 0x71 == funct7 ) ? val : (uint64_t) (int64_t) (int32_t) val;
+            return true;
+        }
+        case 0x78: // fmv.w.x
+        case 0x79: // fmv.d.x
+        {
+            if ( ( 0 != rs2 ) || ( 0 != funct3 ) )
+                return false;
+            uint64_t val = regs[ rs1 ];
+            fregs[ rd ].u = ( 0x79 == funct7 ) ? val : ( UINT64_C( 0xffffffff00000000 ) | (uint32_t) val );
+            return true;
+        }
+        default:
+            return false;
+    }
+} //fast_float
+
+// Read and jump to the instruction at rpc. The table index is the opcode type and funct3.
+
+#define DISPATCH \
+    { \
+        op = ld<uint32_t>( mbase + rpc ); \
+        op_len = 4; \
+        if ( 3 != ( op & 3 ) ) \
+        { \
+            op = rvc_lookup[ (uint16_t) op ]; \
+            op_len = 2; \
+        } \
+        count++; \
+        goto *handlers[ ( ( op & 0x7c ) << 1 ) | ( ( op >> 12 ) & 7 ) ]; \
+    }
+
+#define NEXT { rpc += op_len; DISPATCH }
+
+not_inlined uint64_t RiscV::run_fast()
+{
+    static const void * const handlers[ 256 ] =
+    {
+        // funct3: 0   1             2             3             4             5             6             7                opcode type
+        &&op_lb,      &&op_lh,      &&op_lw,      &&op_ld,      &&op_lbu,     &&op_lhu,     &&op_lwu,     &&leave,     //  0
+        &&leave,      &&leave,      &&op_flw,     &&op_fld,     &&leave,      &&leave,      &&leave,      &&leave,     //  1
+        &&leave,      &&leave,      &&leave,      &&leave,      &&leave,      &&leave,      &&leave,      &&leave,     //  2
+        &&op_fence,   &&op_fence,   &&leave,      &&leave,      &&leave,      &&leave,      &&leave,      &&leave,     //  3
+        &&op_addi,    &&op_slli,    &&op_slti,    &&op_sltiu,   &&op_xori,    &&op_srli,    &&op_ori,     &&op_andi,   //  4
+        &&op_auipc,   &&op_auipc,   &&op_auipc,   &&op_auipc,   &&op_auipc,   &&op_auipc,   &&op_auipc,   &&op_auipc,  //  5
+        &&op_addiw,   &&op_slliw,   &&leave,      &&leave,      &&leave,      &&op_srliw,   &&leave,      &&leave,     //  6
+        &&leave,      &&leave,      &&leave,      &&leave,      &&leave,      &&leave,      &&leave,      &&leave,     //  7
+        &&op_sb,      &&op_sh,      &&op_sw,      &&op_sd,      &&leave,      &&leave,      &&leave,      &&leave,     //  8
+        &&leave,      &&leave,      &&op_fsw,     &&op_fsd,     &&leave,      &&leave,      &&leave,      &&leave,     //  9
+        &&leave,      &&leave,      &&leave,      &&leave,      &&leave,      &&leave,      &&leave,      &&leave,     //  a
+        &&leave,      &&leave,      &&op_amow,    &&op_amod,    &&leave,      &&leave,      &&leave,      &&leave,     //  b
+        &&op_add,     &&op_sll,     &&op_slt,     &&op_sltu,    &&op_xor,     &&op_srl,     &&op_or,      &&op_and,    //  c
+        &&op_lui,     &&op_lui,     &&op_lui,     &&op_lui,     &&op_lui,     &&op_lui,     &&op_lui,     &&op_lui,    //  d
+        &&op_addw,    &&op_sllw,    &&leave,      &&leave,      &&op_divw,    &&op_srlw,    &&op_remw,    &&op_remuw,  //  e
+        &&leave,      &&leave,      &&leave,      &&leave,      &&leave,      &&leave,      &&leave,      &&leave,     //  f
+        &&op_fmadd,   &&op_fmadd,   &&op_fmadd,   &&op_fmadd,   &&op_fmadd,   &&op_fmadd,   &&op_fmadd,   &&op_fmadd,  // 10
+        &&op_fmsub,   &&op_fmsub,   &&op_fmsub,   &&op_fmsub,   &&op_fmsub,   &&op_fmsub,   &&op_fmsub,   &&op_fmsub,  // 11
+        &&op_fnmsub,  &&op_fnmsub,  &&op_fnmsub,  &&op_fnmsub,  &&op_fnmsub,  &&op_fnmsub,  &&op_fnmsub,  &&op_fnmsub, // 12
+        &&op_fnmadd,  &&op_fnmadd,  &&op_fnmadd,  &&op_fnmadd,  &&op_fnmadd,  &&op_fnmadd,  &&op_fnmadd,  &&op_fnmadd, // 13
+        &&op_fp,      &&op_fp,      &&op_fp,      &&leave,      &&leave,      &&leave,      &&leave,      &&op_fp,     // 14
+        &&leave,      &&leave,      &&leave,      &&leave,      &&leave,      &&leave,      &&leave,      &&leave,     // 15
+        &&leave,      &&leave,      &&leave,      &&leave,      &&leave,      &&leave,      &&leave,      &&leave,     // 16
+        &&leave,      &&leave,      &&leave,      &&leave,      &&leave,      &&leave,      &&leave,      &&leave,     // 17
+        &&op_beq,     &&op_bne,     &&leave,      &&leave,      &&op_blt,     &&op_bge,     &&op_bltu,    &&op_bgeu,   // 18
+        &&op_jalr,    &&leave,      &&leave,      &&leave,      &&leave,      &&leave,      &&leave,      &&leave,     // 19
+        &&leave,      &&leave,      &&leave,      &&leave,      &&leave,      &&leave,      &&leave,      &&leave,     // 1a
+        &&op_jal,     &&op_jal,     &&op_jal,     &&op_jal,     &&op_jal,     &&op_jal,     &&op_jal,     &&op_jal,    // 1b
+        &&leave,      &&op_fcsr,    &&op_fcsr,    &&leave,      &&leave,      &&leave,      &&leave,      &&leave,     // 1c
+        &&leave,      &&leave,      &&leave,      &&leave,      &&leave,      &&leave,      &&leave,      &&leave,     // 1d
+        &&leave,      &&leave,      &&leave,      &&leave,      &&leave,      &&leave,      &&leave,      &&leave,     // 1e
+        &&leave,      &&leave,      &&leave,      &&leave,      &&leave,      &&leave,      &&leave,      &&leave,     // 1f
+    };
+
+    uint64_t * const r = regs;
+    uint8_t * const mbase = membase;
+    uint64_t rpc = pc;
+    uint64_t count = 0;         // instructions started here, including the one that's left for run()
+    uint64_t op_len;            // 2 or 4 bytes
+    uint32_t op;
+
+    DISPATCH
+
+    // loads. The decompression table has 0 for invalid instructions, which looks like lb x0, so leave that for run()
+    op_lb: // lb rd, imm(rs1)
+    {
+        if ( 0 == op_rd( op ) )
+            goto leave;
+        r[ op_rd( op ) ] = (int8_t) ld<uint8_t>( mbase + r[ op_rs1( op ) ] + i_imm_of( op ) );
+        NEXT
+    }
+
+    op_lh: // lh rd, imm(rs1)
+    {
+        if ( 0 != op_rd( op ) )
+            r[ op_rd( op ) ] = (int16_t) ld<uint16_t>( mbase + r[ op_rs1( op ) ] + i_imm_of( op ) );
+        NEXT
+    }
+
+    op_lw: // lw rd, imm(rs1)
+    {
+        if ( 0 != op_rd( op ) )
+            r[ op_rd( op ) ] = (int32_t) ld<uint32_t>( mbase + r[ op_rs1( op ) ] + i_imm_of( op ) );
+        NEXT
+    }
+
+    op_ld: // ld rd, imm(rs1)
+    {
+        if ( 0 != op_rd( op ) )
+            r[ op_rd( op ) ] = ld<uint64_t>( mbase + r[ op_rs1( op ) ] + i_imm_of( op ) );
+        NEXT
+    }
+
+    op_lbu: // lbu rd, imm(rs1)
+    {
+        if ( 0 != op_rd( op ) )
+            r[ op_rd( op ) ] = ld<uint8_t>( mbase + r[ op_rs1( op ) ] + i_imm_of( op ) );
+        NEXT
+    }
+
+    op_lhu: // lhu rd, imm(rs1)
+    {
+        if ( 0 != op_rd( op ) )
+            r[ op_rd( op ) ] = ld<uint16_t>( mbase + r[ op_rs1( op ) ] + i_imm_of( op ) );
+        NEXT
+    }
+
+    op_lwu: // lwu rd, imm(rs1)
+    {
+        if ( 0 != op_rd( op ) )
+            r[ op_rd( op ) ] = ld<uint32_t>( mbase + r[ op_rs1( op ) ] + i_imm_of( op ) );
+        NEXT
+    }
+
+    op_flw: // flw frd, imm(rs1)
+    {
+        fregs[ op_rd( op ) ].u = UINT64_C( 0xffffffff00000000 ) | ld<uint32_t>( mbase + r[ op_rs1( op ) ] + i_imm_of( op ) );
+        NEXT
+    }
+
+    op_fld: // fld frd, imm(rs1)
+    {
+        fregs[ op_rd( op ) ].u = ld<uint64_t>( mbase + r[ op_rs1( op ) ] + i_imm_of( op ) );
+        NEXT
+    }
+
+    // stores
+
+    op_sb: // sb rs2, imm(rs1)
+    {
+        st<uint8_t>( mbase + r[ op_rs1( op ) ] + s_imm_of( op ), (uint8_t) r[ op_rs2( op ) ] );
+        NEXT
+    }
+
+    op_sh: // sh rs2, imm(rs1)
+    {
+        st<uint16_t>( mbase + r[ op_rs1( op ) ] + s_imm_of( op ), (uint16_t) r[ op_rs2( op ) ] );
+        NEXT
+    }
+
+    op_sw: // sw rs2, imm(rs1)
+    {
+        st<uint32_t>( mbase + r[ op_rs1( op ) ] + s_imm_of( op ), (uint32_t) r[ op_rs2( op ) ] );
+        NEXT
+    }
+
+    op_sd: // sd rs2, imm(rs1)
+    {
+        st<uint64_t>( mbase + r[ op_rs1( op ) ] + s_imm_of( op ), (uint64_t) r[ op_rs2( op ) ] );
+        NEXT
+    }
+
+    op_fsw: // fsw frs2, imm(rs1)
+    {
+        st<uint32_t>( mbase + r[ op_rs1( op ) ] + s_imm_of( op ), (uint32_t) fregs[ op_rs2( op ) ].u );
+        NEXT
+    }
+
+    op_fsd: // fsd frs2, imm(rs1)
+    {
+        st<uint64_t>( mbase + r[ op_rs1( op ) ] + s_imm_of( op ), fregs[ op_rs2( op ) ].u );
+        NEXT
+    }
+
+    // math with immediates
+
+    op_addi: // addi rd, rs1, imm
+    {
+        if ( 0 != op_rd( op ) )
+            r[ op_rd( op ) ] = r[ op_rs1( op ) ] + i_imm_of( op );
+        NEXT
+    }
+
+    op_slli: // slli rd, rs1, imm
+    {
+        if ( 0 != op_rd( op ) )
+            r[ op_rd( op ) ] = r[ op_rs1( op ) ] << ( ( op >> 20 ) & 0x3f );
+        NEXT
+    }
+
+    op_slti: // slti rd, rs1, imm
+    {
+        if ( 0 != op_rd( op ) )
+            r[ op_rd( op ) ] = ( (int64_t) r[ op_rs1( op ) ] < i_imm_of( op ) );
+        NEXT
+    }
+
+    op_sltiu: // sltiu rd, rs1, imm
+    {
+        if ( 0 != op_rd( op ) )
+            r[ op_rd( op ) ] = ( r[ op_rs1( op ) ] < (uint64_t) i_imm_of( op ) );
+        NEXT
+    }
+
+    op_xori: // xori rd, rs1, imm
+    {
+        if ( 0 != op_rd( op ) )
+            r[ op_rd( op ) ] = r[ op_rs1( op ) ] ^ i_imm_of( op );
+        NEXT
+    }
+
+    op_ori: // ori rd, rs1, imm
+    {
+        if ( 0 != op_rd( op ) )
+            r[ op_rd( op ) ] = r[ op_rs1( op ) ] | i_imm_of( op );
+        NEXT
+    }
+
+    op_andi: // andi rd, rs1, imm
+    {
+        if ( 0 != op_rd( op ) )
+            r[ op_rd( op ) ] = r[ op_rs1( op ) ] & i_imm_of( op );
+        NEXT
+    }
+
+    op_srli: // srli and srai rd, rs1, shamt
+    {
+        uint32_t top2 = op >> 30;
+        if ( top2 > 1 )
+            goto leave;
+        uint32_t shift = ( op >> 20 ) & 0x3f;
+        if ( 0 != op_rd( op ) )
+            r[ op_rd( op ) ] = top2 ? (uint64_t) ( (int64_t) r[ op_rs1( op ) ] >> shift ) : ( r[ op_rs1( op ) ] >> shift );
+        NEXT
+    }
+
+    op_addiw: // addiw rd, rs1, imm
+    {
+        if ( 0 != op_rd( op ) )
+            r[ op_rd( op ) ] = (int32_t) ( (uint32_t) r[ op_rs1( op ) ] + (uint32_t) i_imm_of( op ) );
+        NEXT
+    }
+
+    op_slliw: // slliw rd, rs1, shamt
+    {
+        if ( 0 != ( op >> 30 ) )
+            goto leave;
+        if ( 0 != op_rd( op ) )
+            r[ op_rd( op ) ] = (int32_t) ( (uint32_t) r[ op_rs1( op ) ] << op_rs2( op ) );
+        NEXT
+    }
+
+    op_srliw: // srliw and sraiw rd, rs1, shamt
+    {
+        uint32_t top2 = op >> 30;
+        if ( top2 > 1 )
+            goto leave;
+        uint32_t val = (uint32_t) r[ op_rs1( op ) ];
+        if ( 0 != op_rd( op ) )
+            r[ op_rd( op ) ] = top2 ? ( (int32_t) val >> op_rs2( op ) ) : (int32_t) ( val >> op_rs2( op ) );
+        NEXT
+    }
+
+    op_auipc: // auipc rd, imm
+    {
+        if ( 0 != op_rd( op ) )
+            r[ op_rd( op ) ] = rpc + u_imm_of( op );
+        NEXT
+    }
+
+    op_lui: // lui rd, imm
+    {
+        if ( 0 != op_rd( op ) )
+            r[ op_rd( op ) ] = u_imm_of( op );
+        NEXT
+    }
+
+    // math with registers. funct7 selects among instructions
+
+    op_add: // add, sub, and mul
+    {
+        uint64_t a = r[ op_rs1( op ) ];
+        uint64_t b = r[ op_rs2( op ) ];
+        uint64_t result;
+        if ( 0 == op_funct7( op ) )
+            result = a + b;
+        else if ( 0x20 == op_funct7( op ) )
+            result = a - b;
+        else if ( 1 == op_funct7( op ) )
+            result = a * b;
+        else
+            goto leave;
+        if ( 0 != op_rd( op ) )
+            r[ op_rd( op ) ] = result;
+        NEXT
+    }
+
+    op_sll: // sll
+    {
+        uint64_t a = r[ op_rs1( op ) ];
+        uint64_t b = r[ op_rs2( op ) ];
+        uint64_t result;
+        if ( 0 == op_funct7( op ) )
+            result = a << ( b & 0x3f );
+        else
+            goto leave;
+        if ( 0 != op_rd( op ) )
+            r[ op_rd( op ) ] = result;
+        NEXT
+    }
+
+    op_slt: // slt
+    {
+        uint64_t a = r[ op_rs1( op ) ];
+        uint64_t b = r[ op_rs2( op ) ];
+        uint64_t result;
+        if ( 0 == op_funct7( op ) )
+            result = ( (int64_t) a < (int64_t) b );
+        else
+            goto leave;
+        if ( 0 != op_rd( op ) )
+            r[ op_rd( op ) ] = result;
+        NEXT
+    }
+
+    op_sltu: // sltu and mulhu
+    {
+        uint64_t a = r[ op_rs1( op ) ];
+        uint64_t b = r[ op_rs2( op ) ];
+        uint64_t result;
+        if ( 0 == op_funct7( op ) )
+            result = ( a < b );
+        else if ( 1 == op_funct7( op ) )
+            result = fast_mulhu( a, b );
+        else
+            goto leave;
+        if ( 0 != op_rd( op ) )
+            r[ op_rd( op ) ] = result;
+        NEXT
+    }
+
+    op_xor: // xor and div
+    {
+        uint64_t a = r[ op_rs1( op ) ];
+        uint64_t b = r[ op_rs2( op ) ];
+        uint64_t result;
+        if ( 0 == op_funct7( op ) )
+            result = a ^ b;
+        else if ( 1 == op_funct7( op ) && b + 1 > 1 ) // run() handles division by 0 and -1
+            result = (uint64_t) ( (int64_t) a / (int64_t) b );
+        else
+            goto leave;
+        if ( 0 != op_rd( op ) )
+            r[ op_rd( op ) ] = result;
+        NEXT
+    }
+
+    op_srl: // srl, sra, and divu
+    {
+        uint64_t a = r[ op_rs1( op ) ];
+        uint64_t b = r[ op_rs2( op ) ];
+        uint64_t result;
+        if ( 0 == op_funct7( op ) )
+            result = a >> ( b & 0x3f );
+        else if ( 0x20 == op_funct7( op ) )
+            result = (uint64_t) ( (int64_t) a >> ( b & 0x3f ) );
+        else if ( 1 == op_funct7( op ) )
+            result = ( 0 == b ) ? UINT64_MAX : a / b;
+        else
+            goto leave;
+        if ( 0 != op_rd( op ) )
+            r[ op_rd( op ) ] = result;
+        NEXT
+    }
+
+    op_or: // or and rem
+    {
+        uint64_t a = r[ op_rs1( op ) ];
+        uint64_t b = r[ op_rs2( op ) ];
+        uint64_t result;
+        if ( 0 == op_funct7( op ) )
+            result = a | b;
+        else if ( 1 == op_funct7( op ) && b + 1 > 1 ) // run() handles division by 0 and -1
+            result = (uint64_t) ( (int64_t) a % (int64_t) b );
+        else
+            goto leave;
+        if ( 0 != op_rd( op ) )
+            r[ op_rd( op ) ] = result;
+        NEXT
+    }
+
+    op_and: // and and remu
+    {
+        uint64_t a = r[ op_rs1( op ) ];
+        uint64_t b = r[ op_rs2( op ) ];
+        uint64_t result;
+        if ( 0 == op_funct7( op ) )
+            result = a & b;
+        else if ( 1 == op_funct7( op ) )
+            result = ( 0 == b ) ? a : a % b;
+        else
+            goto leave;
+        if ( 0 != op_rd( op ) )
+            r[ op_rd( op ) ] = result;
+        NEXT
+    }
+
+    op_addw: // addw, subw, and mulw
+    {
+        uint32_t a = (uint32_t) r[ op_rs1( op ) ];
+        uint32_t b = (uint32_t) r[ op_rs2( op ) ];
+        uint32_t result;
+        if ( 0 == op_funct7( op ) )
+            result = a + b;
+        else if ( 0x20 == op_funct7( op ) )
+            result = a - b;
+        else if ( 1 == op_funct7( op ) )
+            result = a * b;
+        else
+            goto leave;
+        if ( 0 != op_rd( op ) )
+            r[ op_rd( op ) ] = (int32_t) result;
+        NEXT
+    }
+
+    op_sllw: // sllw
+    {
+        uint32_t a = (uint32_t) r[ op_rs1( op ) ];
+        uint32_t b = (uint32_t) r[ op_rs2( op ) ];
+        uint32_t result;
+        if ( 0 == op_funct7( op ) )
+            result = a << ( b & 0x1f );
+        else
+            goto leave;
+        if ( 0 != op_rd( op ) )
+            r[ op_rd( op ) ] = (int32_t) result;
+        NEXT
+    }
+
+    op_divw: // divw
+    {
+        uint32_t a = (uint32_t) r[ op_rs1( op ) ];
+        uint32_t b = (uint32_t) r[ op_rs2( op ) ];
+        uint32_t result;
+        if ( 1 == op_funct7( op ) && b + 1 > 1 ) // run() handles division by 0 and -1
+            result = (uint32_t) ( (int32_t) a / (int32_t) b );
+        else
+            goto leave;
+        if ( 0 != op_rd( op ) )
+            r[ op_rd( op ) ] = (int32_t) result;
+        NEXT
+    }
+
+    op_srlw: // srlw, sraw, and divuw
+    {
+        uint32_t a = (uint32_t) r[ op_rs1( op ) ];
+        uint32_t b = (uint32_t) r[ op_rs2( op ) ];
+        uint32_t result;
+        if ( 0 == op_funct7( op ) )
+            result = a >> ( b & 0x1f );
+        else if ( 0x20 == op_funct7( op ) )
+            result = (uint32_t) ( (int32_t) a >> ( b & 0x1f ) );
+        else if ( 1 == op_funct7( op ) )
+            result = ( 0 == b ) ? UINT32_MAX : a / b;
+        else
+            goto leave;
+        if ( 0 != op_rd( op ) )
+            r[ op_rd( op ) ] = (int32_t) result;
+        NEXT
+    }
+
+    op_remw: // remw
+    {
+        uint32_t a = (uint32_t) r[ op_rs1( op ) ];
+        uint32_t b = (uint32_t) r[ op_rs2( op ) ];
+        uint32_t result;
+        if ( 1 == op_funct7( op ) && b + 1 > 1 ) // run() handles division by 0 and -1
+            result = (uint32_t) ( (int32_t) a % (int32_t) b );
+        else
+            goto leave;
+        if ( 0 != op_rd( op ) )
+            r[ op_rd( op ) ] = (int32_t) result;
+        NEXT
+    }
+
+    op_remuw: // remuw
+    {
+        uint32_t a = (uint32_t) r[ op_rs1( op ) ];
+        uint32_t b = (uint32_t) r[ op_rs2( op ) ];
+        uint32_t result;
+        if ( 1 == op_funct7( op ) )
+            result = ( 0 == b ) ? a : a % b;
+        else
+            goto leave;
+        if ( 0 != op_rd( op ) )
+            r[ op_rd( op ) ] = (int32_t) result;
+        NEXT
+    }
+
+    // branches
+
+    op_beq: // beq rs1, rs2, imm
+    {
+        uint64_t a = r[ op_rs1( op ) ];
+        uint64_t b = r[ op_rs2( op ) ];
+        if ( a == b )
+        {
+            rpc += b_imm_of( op );
+            DISPATCH
+        }
+        NEXT
+    }
+
+    op_bne: // bne rs1, rs2, imm
+    {
+        uint64_t a = r[ op_rs1( op ) ];
+        uint64_t b = r[ op_rs2( op ) ];
+        if ( a != b )
+        {
+            rpc += b_imm_of( op );
+            DISPATCH
+        }
+        NEXT
+    }
+
+    op_blt: // blt rs1, rs2, imm
+    {
+        uint64_t a = r[ op_rs1( op ) ];
+        uint64_t b = r[ op_rs2( op ) ];
+        if ( (int64_t) a < (int64_t) b )
+        {
+            rpc += b_imm_of( op );
+            DISPATCH
+        }
+        NEXT
+    }
+
+    op_bge: // bge rs1, rs2, imm
+    {
+        uint64_t a = r[ op_rs1( op ) ];
+        uint64_t b = r[ op_rs2( op ) ];
+        if ( (int64_t) a >= (int64_t) b )
+        {
+            rpc += b_imm_of( op );
+            DISPATCH
+        }
+        NEXT
+    }
+
+    op_bltu: // bltu rs1, rs2, imm
+    {
+        uint64_t a = r[ op_rs1( op ) ];
+        uint64_t b = r[ op_rs2( op ) ];
+        if ( a < b )
+        {
+            rpc += b_imm_of( op );
+            DISPATCH
+        }
+        NEXT
+    }
+
+    op_bgeu: // bgeu rs1, rs2, imm
+    {
+        uint64_t a = r[ op_rs1( op ) ];
+        uint64_t b = r[ op_rs2( op ) ];
+        if ( a >= b )
+        {
+            rpc += b_imm_of( op );
+            DISPATCH
+        }
+        NEXT
+    }
+
+    op_jal: // jal rd, imm
+    {
+        if ( 0 != op_rd( op ) )
+            r[ op_rd( op ) ] = rpc + op_len;
+        rpc += j_imm_of( op );
+        DISPATCH
+    }
+
+    op_jalr: // jalr rd, rs1, imm
+    {
+        uint64_t target = ( r[ op_rs1( op ) ] + i_imm_of( op ) ) & ~UINT64_C( 1 ); // rd can be rs1
+        if ( 0 != op_rd( op ) )
+            r[ op_rd( op ) ] = rpc + op_len;
+        rpc = target;
+        DISPATCH
+    }
+
+    // everything else
+
+    op_fence: // fence and fence.i. Instructions aren't cached, so do nothing
+    {
+        NEXT
+    }
+
+    op_amow: // 32-bit atomics
+    {
+        if ( !fast_atomic<uint32_t>( op ) )
+            goto leave;
+        NEXT
+    }
+
+    op_amod: // 64-bit atomics
+    {
+        if ( !fast_atomic<uint64_t>( op ) )
+            goto leave;
+        NEXT
+    }
+
+    op_fcsr: // csrrw and csrrs
+    {
+        if ( !fast_float_csr( op ) )
+            goto leave;
+        NEXT
+    }
+
+    op_fp: // floating point with one or two operands
+    {
+        if ( !fast_float( op ) )
+            goto leave;
+        NEXT
+    }
+
+    op_fmadd: // fmadd.d frd, frs1, frs2, frs3
+    {
+        if ( 1 != ( op_funct7( op ) & 3 ) || fp_round_nearest != fp_mode( op_funct3( op ), csr_frm ) )
+            goto leave;
+        fregs[ op_rd( op ) ].d = do_fma_d( fregs[ op_rs1( op ) ].d, fregs[ op_rs2( op ) ].d, fregs[ op >> 27 ].d, fp_round_nearest, csr_fflags );
+        NEXT
+    }
+
+    op_fmsub: // fmsub.d frd, frs1, frs2, frs3
+    {
+        if ( 1 != ( op_funct7( op ) & 3 ) || fp_round_nearest != fp_mode( op_funct3( op ), csr_frm ) )
+            goto leave;
+        fregs[ op_rd( op ) ].d = do_fma_d( fregs[ op_rs1( op ) ].d, fregs[ op_rs2( op ) ].d, -fregs[ op >> 27 ].d, fp_round_nearest, csr_fflags );
+        NEXT
+    }
+
+    op_fnmsub: // fnmsub.d frd, frs1, frs2, frs3
+    {
+        if ( 1 != ( op_funct7( op ) & 3 ) || fp_round_nearest != fp_mode( op_funct3( op ), csr_frm ) )
+            goto leave;
+        fregs[ op_rd( op ) ].d = do_fma_d( -fregs[ op_rs1( op ) ].d, fregs[ op_rs2( op ) ].d, fregs[ op >> 27 ].d, fp_round_nearest, csr_fflags );
+        NEXT
+    }
+
+    op_fnmadd: // fnmadd.d frd, frs1, frs2, frs3
+    {
+        if ( 1 != ( op_funct7( op ) & 3 ) || fp_round_nearest != fp_mode( op_funct3( op ), csr_frm ) )
+            goto leave;
+        fregs[ op_rd( op ) ].d = do_fma_d( -fregs[ op_rs1( op ) ].d, fregs[ op_rs2( op ) ].d, -fregs[ op >> 27 ].d, fp_round_nearest, csr_fflags );
+        NEXT
+    }
+
+leave:
+    pc = rpc;
+    return count - 1;
+} //run_fast
+
+#undef NEXT
+#undef DISPATCH
+
+#endif //USE_FAST_TIER
+
 uint64_t RiscV::run()
 {
     uint64_t cycles = 0;
 
     for ( ;; )
     {
+        #if USE_FAST_TIER
+            if ( 0 == g_State )     // run as much as possible in the fast tier, then execute the instruction that stopped it here
+                cycles += run_fast();
+        #endif
+
         #ifndef NDEBUG
             if ( 0 != regs[ 0 ] )
                 emulator_hard_termination( *this, "zero register isn't 0:", regs[ zero ] );
