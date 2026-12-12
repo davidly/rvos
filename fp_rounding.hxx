@@ -5,6 +5,7 @@
 // is what hosts do by default, so emulators should only come here for the other modes. Each function takes the host's
 // rounded-to-nearest result and returns it as-is for NaNs, infinities, and other cases where rounding doesn't matter.
 
+#include <math.h>
 #include <stdint.h>
 #include <string.h>
 
@@ -261,6 +262,33 @@ template <typename T> inline T round_muladd( T addend, T op1, T op2, T nearest, 
     r.sig = hi | ( 0 != lo );
     return round_exact<T>( r, mode );
 } //round_muladd
+
+inline float host_fma( float a, float b, float c ) { return fmaf( a, b, c ); }
+inline double host_fma( double a, double b, double c ) { return fma( a, b, c ); }
+
+// Not every host's fma() rounds once: newlib's multiplies then adds, and some C runtimes depend on floating-point
+// status flags that emulators may not update. These products are halfway between two values, and the tiny addend
+// decides which way to round.
+
+inline bool is_host_fma_fused()
+{
+    volatile double da = 1.0 + 1.0 / ( 1 << 26 ), db = 1.0 + 1.0 / ( 1 << 27 ), dc = 1e-200;
+    volatile double dr = host_fma( (double) da, (double) db, (double) dc );
+    volatile float fa = 1.0f + 1.0f / ( 1 << 12 ), fc = 1e-30f;
+    volatile float fr = host_fma( (float) fa, (float) fa, (float) fc );
+    return ( 0x3ff0000006000001 == fp_to_bits( (double) dr ) ) && ( 0x3f801001 == fp_to_bits( (float) fr ) );
+} //is_host_fma_fused
+
+static const bool host_fma_fused = is_host_fma_fused();
+
+// op1 * op2 + addend, rounded once in any mode. op1 and op2 are finite and addend isn't a NaN.
+
+template <typename T> inline T fused_muladd( T addend, T op1, T op2, fp_round_mode mode )
+{
+    if ( host_fma_fused && ( fp_round_nearest == mode ) )
+        return host_fma( op1, op2, addend );
+    return round_muladd( addend, op1, op2, addend, mode );
+} //fused_muladd
 
 template <typename T> inline T round_add( T a, T b, T nearest, fp_round_mode mode )
 {

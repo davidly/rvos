@@ -109,8 +109,7 @@ def expected_results():
             for op, value in (('add', a + b), ('sub', a - b), ('mul', a * b), ('div', a / b)):
                 results[mode, op, i] = round_fraction(value, mode)
             results[mode, 'sqrt', i] = round_fraction(abs(b), mode, root=True)
-            if mode:  # the emulators don't all fuse in the default mode
-                results[mode, 'fma', i] = round_fraction(a * b + Fraction(0.3), mode)
+            results[mode, 'fma', i] = round_fraction(a * b + Fraction(0.3), mode)
             results[mode, 'narrow', i] = round_fraction(a, mode, **single)
             results[mode, 'divf', i] = round_fraction(Fraction(i + 1, 3), mode, **single)
         for i, value in enumerate(v for n in INTEGERS for v in (n, -n)):

@@ -114,8 +114,7 @@ def build(base, target, inner, cxx, work):
             assembler = str(Path(cxx).with_name('m68k-elf-as'))
             run([assembler, '-mcpu=68000', runtime / 'm68start.s', '-o', directory / 'm68start.o'], directory, log)
             files += [runtime / 'newlib68.c', directory / 'm68start.o']
-            major = int(subprocess.check_output([cxx, '-dumpversion']).decode().split('.')[0])
-            if major < 14 and os.environ.get('M68_IEEE_COMPAT', '1') != '0':
+            if os.environ.get('M68_IEEE_COMPAT', '1') != '0':
                 files += [runtime / 'm68_ieee_compat.c']
                 flags += ['-Wl,--wrap=__divdf3,--wrap=__extendsfdf2,--wrap=__divsf3,--wrap=__truncdfsf2,--wrap=__addsf3,--wrap=__subsf3']
             flags += ['-Wl,--section-start=.init=0x4000']

@@ -916,8 +916,8 @@ template <typename T> static T from_uint64( uint64_t value, fp_round_mode mode )
 
 static float do_fma_s( float a, float b, float c, fp_round_mode mode, uint8_t & fflags )
 {
-    if ( fp_round_nearest != mode && fp_is_finite( a ) && fp_is_finite( b ) && !isnan( c ) )
-        return round_muladd( c, a, b, c, mode ); // never a NaN
+    if ( fp_is_finite( a ) && fp_is_finite( b ) && !isnan( c ) )
+        return fused_muladd( c, a, b, mode ); // never a NaN
 
     float result = fmaf( a, b, c );
     if ( isnan( result ) )
@@ -931,8 +931,8 @@ static float do_fma_s( float a, float b, float c, fp_round_mode mode, uint8_t & 
 
 static double do_fma_d( double a, double b, double c, fp_round_mode mode, uint8_t & fflags )
 {
-    if ( fp_round_nearest != mode && fp_is_finite( a ) && fp_is_finite( b ) && !isnan( c ) )
-        return round_muladd( c, a, b, c, mode ); // never a NaN
+    if ( fp_is_finite( a ) && fp_is_finite( b ) && !isnan( c ) )
+        return fused_muladd( c, a, b, mode ); // never a NaN
 
     double result = fma( a, b, c );
     if ( isnan( result ) )
