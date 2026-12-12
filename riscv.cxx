@@ -27,6 +27,7 @@
 #include <chrono>
 
 #include <djl_128.hxx>
+#include <fp_rounding.hxx>
 #include <djltrace.hxx>
 
 #include "riscv.hxx"
@@ -882,8 +883,42 @@ static float canonical_nan_f( float f )
     return f;
 } //canonical_nan_f
 
-static float do_fma_s( float a, float b, float c, uint8_t & fflags )
+// Every instruction that rounds has a rounding mode in funct3. 7 means use the one in csr_frm, which fesetround() sets.
+
+static fp_round_mode fp_mode( uint64_t funct3, uint8_t frm )
 {
+    uint64_t rm = ( 7 == funct3 ) ? frm : funct3;
+    if ( rm_RTZ == rm )
+        return fp_round_zero;
+    if ( rm_RDN == rm )
+        return fp_round_down;
+    if ( rm_RUP == rm )
+        return fp_round_up;
+    if ( rm_RMM == rm )
+        return fp_round_nearest_away;
+    return fp_round_nearest;
+} //fp_mode
+
+static float narrow_to_float( double d, fp_round_mode mode )
+{
+    return ( fp_round_nearest == mode ) ? (float) d : round_narrow( d, (float) d, mode );
+} //narrow_to_float
+
+template <typename T> static T from_int64( int64_t value, fp_round_mode mode )
+{
+    return ( fp_round_nearest == mode ) ? (T) value : round_from_int64<T>( value, 0, mode );
+} //from_int64
+
+template <typename T> static T from_uint64( uint64_t value, fp_round_mode mode )
+{
+    return ( fp_round_nearest == mode ) ? (T) value : round_from_uint64<T>( value, false, 0, mode );
+} //from_uint64
+
+static float do_fma_s( float a, float b, float c, fp_round_mode mode, uint8_t & fflags )
+{
+    if ( fp_round_nearest != mode && fp_is_finite( a ) && fp_is_finite( b ) && !isnan( c ) )
+        return round_muladd( c, a, b, c, mode ); // never a NaN
+
     float result = fmaf( a, b, c );
     if ( isnan( result ) )
     {
@@ -894,8 +929,11 @@ static float do_fma_s( float a, float b, float c, uint8_t & fflags )
     return result;
 } //do_fma_s
 
-static double do_fma_d( double a, double b, double c, uint8_t & fflags )
+static double do_fma_d( double a, double b, double c, fp_round_mode mode, uint8_t & fflags )
 {
+    if ( fp_round_nearest != mode && fp_is_finite( a ) && fp_is_finite( b ) && !isnan( c ) )
+        return round_muladd( c, a, b, c, mode ); // never a NaN
+
     double result = fma( a, b, c );
     if ( isnan( result ) )
     {
@@ -908,20 +946,20 @@ static double do_fma_d( double a, double b, double c, uint8_t & fflags )
 
 // add, sub, mul, and div. single-precision math is done in double then narrowed.
 
-static float arith_s( double ( * op )( double, double ), float a, float b, uint8_t & fflags )
+static float arith_s( double ( * op )( double, double ), float ( * round_op )( float, float, float, fp_round_mode ), float a, float b, fp_round_mode mode, uint8_t & fflags )
 {
     float result = (float) op( a, b );
     if ( isnan( result ) && nan_result_invalid( a, b ) )
         fflags |= fflag_NV;
-    return result;
+    return ( fp_round_nearest == mode ) ? result : round_op( a, b, result, mode );
 } //arith_s
 
-static double arith_d( double ( * op )( double, double ), double a, double b, uint8_t & fflags )
+static double arith_d( double ( * op )( double, double ), double ( * round_op )( double, double, double, fp_round_mode ), double a, double b, fp_round_mode mode, uint8_t & fflags )
 {
     double result = op( a, b );
     if ( isnan( result ) && nan_result_invalid( a, b ) )
         fflags |= fflag_NV;
-    return result;
+    return ( fp_round_nearest == mode ) ? result : round_op( a, b, result, mode );
 } //arith_d
 
 double do_fmin( double a, double b )
@@ -2608,9 +2646,9 @@ uint64_t RiscV::run()
                 uint32_t fmt = ( funct7 & 3 );
     
                 if ( 0 == fmt )
-                    set_freg_float( rd, do_fma_s( get_freg_float( rs1 ), get_freg_float( rs2 ), get_freg_float( rs3 ), csr_fflags ) ); // fmadd.s frd, frs1, frs2, frs3
+                    set_freg_float( rd, do_fma_s( get_freg_float( rs1 ), get_freg_float( rs2 ), get_freg_float( rs3 ), fp_mode( funct3, csr_frm ), csr_fflags ) ); // fmadd.s frd, frs1, frs2, frs3
                 else if ( 1 == fmt )
-                    fregs[ rd ].d = do_fma_d( fregs[ rs1 ].d, fregs[ rs2 ].d, fregs[ rs3 ].d, csr_fflags ); // fmadd.d frd, frs1, frs2, frs3
+                    fregs[ rd ].d = do_fma_d( fregs[ rs1 ].d, fregs[ rs2 ].d, fregs[ rs3 ].d, fp_mode( funct3, csr_frm ), csr_fflags ); // fmadd.d frd, frs1, frs2, frs3
                 else
                     unhandled();
                 break;
@@ -2624,9 +2662,9 @@ uint64_t RiscV::run()
                 uint32_t fmt = ( funct7 & 3 );
     
                 if ( 0 == fmt )
-                    set_freg_float( rd, do_fma_s( get_freg_float( rs1 ), get_freg_float( rs2 ), -get_freg_float( rs3 ), csr_fflags ) ); // fmsub.s frd, frs1, frs2, frs3
+                    set_freg_float( rd, do_fma_s( get_freg_float( rs1 ), get_freg_float( rs2 ), -get_freg_float( rs3 ), fp_mode( funct3, csr_frm ), csr_fflags ) ); // fmsub.s frd, frs1, frs2, frs3
                 else if ( 1 == fmt )
-                    fregs[ rd ].d = do_fma_d( fregs[ rs1 ].d, fregs[ rs2 ].d, -fregs[ rs3 ].d, csr_fflags ); // fmsub.d frd, frs1, frs2, frs3
+                    fregs[ rd ].d = do_fma_d( fregs[ rs1 ].d, fregs[ rs2 ].d, -fregs[ rs3 ].d, fp_mode( funct3, csr_frm ), csr_fflags ); // fmsub.d frd, frs1, frs2, frs3
                 else
                     unhandled();
                 break;
@@ -2640,9 +2678,9 @@ uint64_t RiscV::run()
                 uint32_t fmt = ( funct7 & 3 );
     
                 if ( 0 == fmt )
-                    set_freg_float( rd, do_fma_s( -get_freg_float( rs1 ), get_freg_float( rs2 ), get_freg_float( rs3 ), csr_fflags ) ); // fnmsub.s frd, frs1, frs2, frs3
+                    set_freg_float( rd, do_fma_s( -get_freg_float( rs1 ), get_freg_float( rs2 ), get_freg_float( rs3 ), fp_mode( funct3, csr_frm ), csr_fflags ) ); // fnmsub.s frd, frs1, frs2, frs3
                 else if ( 1 == fmt )
-                    fregs[ rd ].d = do_fma_d( -fregs[ rs1 ].d, fregs[ rs2 ].d, fregs[ rs3 ].d, csr_fflags ); // fnmsub.d frd, frs1, frs2, frs3
+                    fregs[ rd ].d = do_fma_d( -fregs[ rs1 ].d, fregs[ rs2 ].d, fregs[ rs3 ].d, fp_mode( funct3, csr_frm ), csr_fflags ); // fnmsub.d frd, frs1, frs2, frs3
                 else
                     unhandled();
                 break;
@@ -2656,9 +2694,9 @@ uint64_t RiscV::run()
                 uint32_t fmt = ( funct7 & 3 );
     
                 if ( 0 == fmt )
-                    set_freg_float( rd, do_fma_s( -get_freg_float( rs1 ), get_freg_float( rs2 ), -get_freg_float( rs3 ), csr_fflags ) ); // fnmadd.s frd, frs1, frs2, frs3
+                    set_freg_float( rd, do_fma_s( -get_freg_float( rs1 ), get_freg_float( rs2 ), -get_freg_float( rs3 ), fp_mode( funct3, csr_frm ), csr_fflags ) ); // fnmadd.s frd, frs1, frs2, frs3
                 else if ( 1 == fmt )
-                    fregs[ rd ].d = do_fma_d( -fregs[ rs1 ].d, fregs[ rs2 ].d, -fregs[ rs3 ].d, csr_fflags ); // fnmadd.d frd, frs1, frs2, frs3
+                    fregs[ rd ].d = do_fma_d( -fregs[ rs1 ].d, fregs[ rs2 ].d, -fregs[ rs3 ].d, fp_mode( funct3, csr_frm ), csr_fflags ); // fnmadd.d frd, frs1, frs2, frs3
                 else
                     unhandled();
                 break;
@@ -2669,21 +2707,21 @@ uint64_t RiscV::run()
                 decode_R();
     
                 if ( 0 == funct7 )
-                    set_freg_float( rd, arith_s( do_fadd, get_freg_float( rs1 ), get_freg_float( rs2 ), csr_fflags ) ); // fadd.s frd, frs1, frs2
+                    set_freg_float( rd, arith_s( do_fadd, round_add, get_freg_float( rs1 ), get_freg_float( rs2 ), fp_mode( funct3, csr_frm ), csr_fflags ) ); // fadd.s frd, frs1, frs2
                 else if ( 1 == funct7 )
-                    fregs[ rd ].d = arith_d( do_fadd, fregs[ rs1 ].d, fregs[ rs2 ].d, csr_fflags ); // fadd.d frd, frs1, frs2
+                    fregs[ rd ].d = arith_d( do_fadd, round_add, fregs[ rs1 ].d, fregs[ rs2 ].d, fp_mode( funct3, csr_frm ), csr_fflags ); // fadd.d frd, frs1, frs2
                 else if ( 4 == funct7 )
-                    set_freg_float( rd, arith_s( do_fsub, get_freg_float( rs1 ), get_freg_float( rs2 ), csr_fflags ) ); // fsub.s frd, frs1, frs2
+                    set_freg_float( rd, arith_s( do_fsub, round_sub, get_freg_float( rs1 ), get_freg_float( rs2 ), fp_mode( funct3, csr_frm ), csr_fflags ) ); // fsub.s frd, frs1, frs2
                 else if ( 5 == funct7 )
-                    fregs[ rd ].d = arith_d( do_fsub, fregs[ rs1 ].d, fregs[ rs2 ].d, csr_fflags ); // fsub.d frd, frs1, frs2
+                    fregs[ rd ].d = arith_d( do_fsub, round_sub, fregs[ rs1 ].d, fregs[ rs2 ].d, fp_mode( funct3, csr_frm ), csr_fflags ); // fsub.d frd, frs1, frs2
                 else if ( 8 == funct7 )
-                    set_freg_float( rd, arith_s( do_fmul, get_freg_float( rs1 ), get_freg_float( rs2 ), csr_fflags ) ); // fmul.s frd, frs1, frs2
+                    set_freg_float( rd, arith_s( do_fmul, round_mul, get_freg_float( rs1 ), get_freg_float( rs2 ), fp_mode( funct3, csr_frm ), csr_fflags ) ); // fmul.s frd, frs1, frs2
                 else if ( 9 == funct7 )
-                    fregs[ rd ].d = arith_d( do_fmul, fregs[ rs1 ].d, fregs[ rs2 ].d, csr_fflags ); // fmul.d frd, frs1, frs2
+                    fregs[ rd ].d = arith_d( do_fmul, round_mul, fregs[ rs1 ].d, fregs[ rs2 ].d, fp_mode( funct3, csr_frm ), csr_fflags ); // fmul.d frd, frs1, frs2
                 else if ( 0xc == funct7 )
-                    set_freg_float( rd, arith_s( do_fdiv, get_freg_float( rs1 ), get_freg_float( rs2 ), csr_fflags ) ); // fdiv.s frd, frs1, frs2
+                    set_freg_float( rd, arith_s( do_fdiv, round_div, get_freg_float( rs1 ), get_freg_float( rs2 ), fp_mode( funct3, csr_frm ), csr_fflags ) ); // fdiv.s frd, frs1, frs2
                 else if ( 0xd == funct7 )
-                    fregs[ rd ].d = arith_d( do_fdiv, fregs[ rs1 ].d, fregs[ rs2 ].d, csr_fflags ); // fdiv.d frd, frs1, frs2
+                    fregs[ rd ].d = arith_d( do_fdiv, round_div, fregs[ rs1 ].d, fregs[ rs2 ].d, fp_mode( funct3, csr_frm ), csr_fflags ); // fdiv.d frd, frs1, frs2
                 else if ( 0x10 == funct7 )
                 {
                     if ( 0 == funct3 ) // put rs1's absolute value in rd and use rs2's sign bit
@@ -2742,7 +2780,7 @@ uint64_t RiscV::run()
                     {
                         if ( is_snan( fregs[ rs1 ].d ) )
                             csr_fflags |= fflag_NV;
-                        set_freg_float( rd, canonical_nan_f( (float) fregs[ rs1 ].d ) ); // fcvt.s.d rd, rs1
+                        set_freg_float( rd, canonical_nan_f( narrow_to_float( fregs[ rs1 ].d, fp_mode( funct3, csr_frm ) ) ) ); // fcvt.s.d rd, rs1
                     }
                     else
                         unhandled();
@@ -2769,6 +2807,8 @@ uint64_t RiscV::run()
                                 csr_fflags |= fflag_NV;
                             result = (float) MY_NAN;
                         } // RISC-V hardware sets positive NAN while some C implementations set -NAN
+                        else if ( fp_round_nearest != fp_mode( funct3, csr_frm ) )
+                            result = round_sqrt( get_freg_float( rs1 ), result, fp_mode( funct3, csr_frm ) );
                         set_freg_float( rd, result );
                     }
                     else
@@ -2785,6 +2825,8 @@ uint64_t RiscV::run()
                                 csr_fflags |= fflag_NV;
                             result = MY_NAN;
                         }
+                        else if ( fp_round_nearest != fp_mode( funct3, csr_frm ) )
+                            result = round_sqrt( fregs[ rs1 ].d, result, fp_mode( funct3, csr_frm ) );
                         fregs[ rd ].d = result; // RISC-V hardware sets positive NAN while some C implementations set -NAN
                     }
                     else
@@ -2879,13 +2921,13 @@ uint64_t RiscV::run()
                 else if ( 0x68 == funct7 )
                 {
                     if ( 0 == rs2 )
-                        set_freg_float( rd, (float) (int32_t) regs[ rs1 ] ); // fcvt.s.w frd, rs1
+                        set_freg_float( rd, from_int64<float>( (int32_t) regs[ rs1 ], fp_mode( funct3, csr_frm ) ) ); // fcvt.s.w frd, rs1
                     else if ( 1 == rs2 )
-                        set_freg_float( rd, (float) (uint32_t) regs[ rs1 ] ); // fcvt.s.wu frd, rs1
+                        set_freg_float( rd, from_uint64<float>( (uint32_t) regs[ rs1 ], fp_mode( funct3, csr_frm ) ) ); // fcvt.s.wu frd, rs1
                     else if ( 2 == rs2 )
-                        set_freg_float( rd, (float) (int64_t) regs[ rs1 ] ); // fcvt.s.l frd, rs1
+                        set_freg_float( rd, from_int64<float>( (int64_t) regs[ rs1 ], fp_mode( funct3, csr_frm ) ) ); // fcvt.s.l frd, rs1
                     else if ( 3 == rs2 )
-                        set_freg_float( rd, (float) regs[ rs1 ] ); // fcvt.s.lu frd, rs1
+                        set_freg_float( rd, from_uint64<float>( regs[ rs1 ], fp_mode( funct3, csr_frm ) ) ); // fcvt.s.lu frd, rs1
                     else
                         unhandled();
                 }
@@ -2896,9 +2938,9 @@ uint64_t RiscV::run()
                     else if ( 1 == rs2 ) // fcvt.d.wu rd, rs1   -- converts ui32 to double
                         fregs[ rd ].d = (double) (uint32_t) regs[ rs1 ];
                     else if ( 2 == rs2 ) // fcvt.d.l rd, rs1   -- converts i64 to double
-                        fregs[ rd ].d = (double) (int64_t) regs[ rs1 ];
+                        fregs[ rd ].d = from_int64<double>( (int64_t) regs[ rs1 ], fp_mode( funct3, csr_frm ) );
                     else if ( 3 == rs2 ) // fcvt.d.lu rd, rs1   -- converts ui64 to double
-                        fregs[ rd ].d = (double) (uint64_t) regs[ rs1 ];
+                        fregs[ rd ].d = from_uint64<double>( (uint64_t) regs[ rs1 ], fp_mode( funct3, csr_frm ) );
                     else
                         unhandled();
                 }

@@ -218,6 +218,7 @@ for the target's platform requirements.
     * djl_os.hxx      eases porting among various operating systems
     * djl_con.hxx     os-dependent console and display functions
     * djl_128.hxx     128-bit integer support
+    * fp_rounding.hxx floating-point math for the rounding modes set by fesetround()
     * djl_mmap.hxx    very simplistic mmap implementation so the GNU C Runtime heap works
     * words.txt       Used by tests\an.c test app to generate anagrams 
 
