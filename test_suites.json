@@ -227,6 +227,7 @@
           "path": "runall_test.txt",
           "baseline": "baseline_runall_test.txt",
           "linux_baseline": "baseline_runall_test_linux.txt.gz",
+          "compiler_references": "baseline_compilers.json.gz",
           "suites": [
             "c",
             "assembly",

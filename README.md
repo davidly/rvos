@@ -156,9 +156,14 @@ intentionally have compiler-dependent behavior. Rust's `real` test may
 also differ in the last bit of transcendental results such as `acosf`.
 These cases should be compared using matching toolchains or numerical
 tolerances rather than assuming all printed digits are portable.
-GCC and Clang `ttypes` output differs in those overflow cases, and
-Clang 17 and 21 differ from each other; rvos matches qemu-riscv64 for
-all of them. A different Clang version may need a baseline refresh.
+The Clang 17 and 21 `ttypes` results for out-of-range conversions were
+verified against qemu-riscv64. For `-O1`, `-O2`, `-O3`, and `-Ofast`,
+`runall.py` reads the Clang version from each guest ELF and selects the
+corresponding section of `baseline_compilers.json.gz` on every host.
+The runner prefers an exact match, then the unique closest release within
+the same major version. An unknown major version fails comparison until
+its output has been independently verified and added to the manifest.
+GCC and Clang `-O0` continue to use the shared results in the host baselines.
 
 The Fortran suite is copied from `sparcos`, with little-endian stream-byte
 expectations and a recursive-call test adapted to spill arguments beyond
