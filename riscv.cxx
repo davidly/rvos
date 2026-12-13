@@ -2107,6 +2107,11 @@ always_inlined bool RiscV::fast_float( uint32_t op )
 
 // Read and jump to the instruction at rpc. The table index is the opcode type and funct3.
 
+// Compilers otherwise merge most computed-goto tails into a shared branch. Keep
+// each dispatch site distinct so the host branch predictor can use the preceding
+// instruction. The unique immediate is only an optimizer barrier; the empty asm
+// emits no instructions.
+
 #define DISPATCH \
     { \
         op = ld<uint32_t>( mbase + rpc ); \
@@ -2117,7 +2122,9 @@ always_inlined bool RiscV::fast_float( uint32_t op )
             op_len = 2; \
         } \
         count++; \
-        goto *handlers[ ( ( op & 0x7c ) << 1 ) | ( ( op >> 12 ) & 7 ) ]; \
+        const void * target = handlers[ ( ( op & 0x7c ) << 1 ) | ( ( op >> 12 ) & 7 ) ]; \
+        asm volatile( "" : "+r"( target ) : "i"( __COUNTER__ ) ); \
+        goto *target; \
     }
 
 #define NEXT { rpc += op_len; DISPATCH }
