@@ -156,13 +156,13 @@ intentionally have compiler-dependent behavior. Rust's `real` test may
 also differ in the last bit of transcendental results such as `acosf`.
 These cases should be compared using matching toolchains or numerical
 tolerances rather than assuming all printed digits are portable.
-The compiler references cover Clang 17, 18, 21, and 23. For optimized
+The compiler references cover Clang 14, 17, 18, 21, and 23. For optimized
 `ttypes` and `-Ofast` `tf`, `runall.py` reads the Clang version from each
 guest ELF and selects the corresponding section of `baseline_compilers.json.gz`.
 The runner prefers an exact match, then the unique closest release within
 the same major version. An unknown major version fails comparison until
 its output has been independently verified and added to the manifest.
-The Clang 18 and 23 references were checked against qemu-riscv64.
+The Clang 14, 18, and 23 references were checked against qemu-riscv64.
 GCC and Clang `-O0` continue to use the shared host baselines.
 
 The Fortran suite is copied from `sparcos`, with little-endian stream-byte
