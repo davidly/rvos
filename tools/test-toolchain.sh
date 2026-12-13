@@ -12,7 +12,6 @@ cxx="$toolchain-g++"
 gfortran="$toolchain-gfortran"
 objdump="$toolchain-objdump"
 # Clang compiles against the GCC toolchain's sysroot, libraries, and linker.
-clangxx="${CLANGXX:-/opt/homebrew/opt/llvm/bin/clang++}"
 compiler_target=riscv64-buildroot-linux-gnu
 toolchain_root="$(cd -- "$(dirname -- "$toolchain")/.." 2>/dev/null && pwd || true)"
 # Without the bundled cross toolchain, riscv64 Linux uses its native compilers.

@@ -18,7 +18,7 @@ for compiler in $compilers; do
         mkdir -p "bin$opt"
         "$cxx" "${common[@]}" "$1.c" -o "$out" -latomic
     else
-        [ -x "$clangxx" ] || { echo "Missing Clang: $clangxx (set CLANGXX)" >&2; exit 1; }
+        clangxx="$("${PYTHON:-python3}" "$_rvos_root/tools/find_clang.py")"
         out="clangbin$opt/$1"
         mkdir -p "clangbin$opt"
         "$clangxx" --target="$compiler_target" --sysroot="$toolchain_root/$compiler_target/sysroot" \

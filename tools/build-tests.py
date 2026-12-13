@@ -14,6 +14,8 @@ import shutil
 import subprocess
 import sys
 
+from find_clang import find_clang
+
 ROOT = Path(__file__).resolve().parents[1]
 TARGETS = {'armos': 'aarch64-buildroot-linux-gnu', 'rvos': 'riscv64-buildroot-linux-gnu',
            'x64os': 'x86_64-buildroot-linux-gnu', 'x32os': 'i686-buildroot-linux-gnu'}
@@ -51,9 +53,6 @@ def main():
     cxx = tool('g++')
     fort = tool('gfortran')
     objdump = tool('objdump')
-    clang = os.environ.get('CLANGXX') or shutil.which('clang++')
-    if not clang and os.name == 'nt':
-        clang = str(Path(os.environ.get('ProgramFiles', r'C:\Program Files')) / 'LLVM/bin/clang++.exe')
     profile = json.loads((ROOT/'test_suites.json').read_text())['profiles'][name]
     suite_id = args.suite
     suite = next(s for s in profile['suites'] if s['id'] == suite_id)
@@ -72,7 +71,10 @@ def main():
     options = [args.opt] if args.opt else (['2'] if args.suite == 'fortran' and x86 else OPTS)
     compilers = ['gcc', 'clang'] if args.suite == 'c' else ['gcc']
     required = [cxx if args.suite == 'c' else fort] + ([objdump] if args.listings else [])
-    if 'clang' in compilers: required.append(Path(clang or '__missing_clang__'))
+    if 'clang' in compilers:
+        clang = find_clang()
+        if not clang:
+            parser.error('Missing clang++ (set CLANGXX to the compiler executable)')
     for tool in required:
         if not tool.is_file(): parser.error('Missing compiler/tool: ' + str(tool))
     def run(command, output=None):

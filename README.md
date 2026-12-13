@@ -135,16 +135,16 @@ cd ..
 ```
 
 No PATH changes are required. On Linux, the cross-build helpers default to
-`/usr/bin/riscv64-linux-gnu-*`; set `RISCV_TOOLCHAIN_PREFIX` to select another
+the bundled RISC-V toolchain; set `RISCV_TOOLCHAIN_PREFIX` to select another
 full executable prefix. Run C build scripts from `c_tests` and Fortran build
 scripts from `f_tests`.
 
 C tests are also built with Clang into `clangbin0` through `clangbinfast`.
 Clang uses the GCC toolchain's sysroot, libraries, and linker, so only the
-compiler differs. macOS uses `/opt/homebrew/opt/llvm/bin/clang++` and Linux
-uses `clang++` from PATH; set `CLANGXX` to choose another. Clang's RISC-V
-target is part of a standard LLVM build. The macOS baseline was recorded
-with Homebrew Clang 17 and the Linux baseline with Clang 21.
+compiler differs. Set `CLANGXX` to a compiler name or path to override discovery.
+Linux uses `clang++` on PATH, falling back to the highest numbered executable
+such as `clang++-18`. macOS looks for Homebrew LLVM via `brew --prefix llvm`
+before searching PATH. Both launchers use Python 3 for Clang discovery.
 
 `nantst` is compiled with `-fno-fast-math` appended after `-Ofast` for
 `binfast`, since its NaN, infinity, and signed-zero checks require IEEE
@@ -156,14 +156,14 @@ intentionally have compiler-dependent behavior. Rust's `real` test may
 also differ in the last bit of transcendental results such as `acosf`.
 These cases should be compared using matching toolchains or numerical
 tolerances rather than assuming all printed digits are portable.
-The Clang 17 and 21 `ttypes` results for out-of-range conversions were
-verified against qemu-riscv64. For `-O1`, `-O2`, `-O3`, and `-Ofast`,
-`runall.py` reads the Clang version from each guest ELF and selects the
-corresponding section of `baseline_compilers.json.gz` on every host.
+The compiler references cover Clang 17, 18, 21, and 23. For optimized
+`ttypes` and `-Ofast` `tf`, `runall.py` reads the Clang version from each
+guest ELF and selects the corresponding section of `baseline_compilers.json.gz`.
 The runner prefers an exact match, then the unique closest release within
 the same major version. An unknown major version fails comparison until
 its output has been independently verified and added to the manifest.
-GCC and Clang `-O0` continue to use the shared results in the host baselines.
+The Clang 18 and 23 references were checked against qemu-riscv64.
+GCC and Clang `-O0` continue to use the shared host baselines.
 
 The Fortran suite is copied from `sparcos`, with little-endian stream-byte
 expectations and a recursive-call test adapted to spill arguments beyond
