@@ -21,7 +21,7 @@ Loads and runs Linux RISC-V .elf files on Linux, MacOS, and Windows.
     * No network system calls are implemented.
     * I also tested with the BASIC test suite for my compiler BA, which targets RISC-V.
     * The emulator is about as fast as the 400Mhz K210 physical processor when run on an AMD 5950x.
-    * The tests folder has test apps written in C. These build with both old and recent g++ for RISC-V.
+    * The tests folder has test apps written in C. The suite builds each with both g++ and clang++ for RISC-V.
     * rvos has been built and tested on Windows (x86, amd64 and arm64), MacOS (arm64), and Linux (RISC-V, amd64, arm32, and arm64).
     * The emulator can run itself nested arbitrarily deeply. Perf is about 64x slower for each nesting.
     * Linux system call emulation isn't great. It's just good enough to test RISC-V emulation and run apps built with g++ and Rust.
@@ -122,7 +122,8 @@ prefix (second argument).
 
 ```sh
 cd c_tests
-./m.sh e 2       # One C++ test at one optimization level.
+./m.sh e 2       # One C++ test at one level, with g++ (bin2) and clang++ (clangbin2).
+./m.sh e 2 clang # Only one compiler: gcc or clang.
 ./monerv.sh e    # One C++ test at all five levels.
 ./mallrv.sh      # All C++ and assembly tests; ./mall.sh also selects this on macOS.
 ../rvos bin2/e
@@ -138,6 +139,13 @@ No PATH changes are required. On Linux, the cross-build helpers default to
 full executable prefix. Run C build scripts from `c_tests` and Fortran build
 scripts from `f_tests`.
 
+C tests are also built with Clang into `clangbin0` through `clangbinfast`.
+Clang uses the GCC toolchain's sysroot, libraries, and linker, so only the
+compiler differs. macOS uses `/opt/homebrew/opt/llvm/bin/clang++` and Linux
+uses `clang++` from PATH; set `CLANGXX` to choose another. Clang's RISC-V
+target is part of a standard LLVM build. The macOS baseline was recorded
+with Homebrew Clang 17 and the Linux baseline with Clang 21.
+
 `nantst` is compiled with `-fno-fast-math` appended after `-Ofast` for
 `binfast`, since its NaN, infinity, and signed-zero checks require IEEE
 semantics. The baseline for this case uses the strict floating-point
@@ -148,6 +156,9 @@ intentionally have compiler-dependent behavior. Rust's `real` test may
 also differ in the last bit of transcendental results such as `acosf`.
 These cases should be compared using matching toolchains or numerical
 tolerances rather than assuming all printed digits are portable.
+GCC and Clang `ttypes` output differs in those overflow cases, and
+Clang 17 and 21 differ from each other; rvos matches qemu-riscv64 for
+all of them. A different Clang version may need a baseline refresh.
 
 The Fortran suite is copied from `sparcos`, with little-endian stream-byte
 expectations and a recursive-call test adapted to spill arguments beyond

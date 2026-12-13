@@ -9,8 +9,10 @@ for arg in tcmp t e printint sieve simple tmuldiv tpi ts tarray tbits trw trw2 t
     echo "$arg"
     pids=()
     for opt in 0 1 2 3 fast; do
-        "$script_dir/m.sh" "$arg" "$opt" &
-        pids+=("$!")
+        for compiler in gcc clang; do
+            "$script_dir/m.sh" "$arg" "$opt" "$compiler" &
+            pids+=("$!")
+        done
     done
     status=0
     for pid in "${pids[@]}"; do wait "$pid" || status=1; done

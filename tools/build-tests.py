@@ -70,7 +70,7 @@ def main():
     cwd = ROOT / ('c_tests' if args.suite == 'c' else 'f_tests')
     x86 = name in ('x64os', 'x32os')
     options = [args.opt] if args.opt else (['2'] if args.suite == 'fortran' and x86 else OPTS)
-    compilers = ['gcc', 'clang'] if args.suite == 'c' and name != 'rvos' else ['gcc']
+    compilers = ['gcc', 'clang'] if args.suite == 'c' else ['gcc']
     required = [cxx if args.suite == 'c' else fort] + ([objdump] if args.listings else [])
     if 'clang' in compilers: required.append(Path(clang or '__missing_clang__'))
     for tool in required:
