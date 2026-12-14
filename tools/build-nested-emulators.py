@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build the six emulators for each guest ISA (Python 3.7+).
+"""Build the six emulators, plus ntvdm, ntvcm and ntvao, for each guest ISA (Python 3.7+).
 
 Run from any directory. Sibling checkouts and installed cross-compilers are
 required. Outputs are <target-repo>/bin/<inner>, or x64os/x32bin/<inner>.
@@ -18,7 +18,10 @@ import tempfile
 import time
 
 NAMES = ('rvos', 'armos', 'm68', 'sparcos', 'x64os', 'x32os')
-CPUS = {'rvos': 'riscv', 'armos': 'arm64', 'm68': 'm68000', 'sparcos': 'sparc', 'x64os': 'x64', 'x32os': 'x64'}
+# The 8086/DOS, Z80/CP/M and 6502/Apple 1 emulators run nested too, but aren't hosts.
+INNERS = NAMES + ('ntvdm', 'ntvcm', 'ntvao')
+CPUS = {'rvos': 'riscv', 'armos': 'arm64', 'm68': 'm68000', 'sparcos': 'sparc', 'x64os': 'x64', 'x32os': 'x64',
+        'ntvdm': 'i8086', 'ntvcm': 'x80', 'ntvao': 'mos6502'}
 
 
 def repo(base, name):
@@ -108,7 +111,8 @@ def build(base, target, inner, cxx, work):
                 flags += ['-msse2', '-mfpmath=sse']
         if target == 'm68':
             runtime = repo(base, 'm68') / 'c_tests'
-            includes += ['-I' + str(runtime), '-I' + str(runtime / 'bits')]
+            # newlib68.c includes linuxem.h, which the ntv* checkouts lack; use m68's.
+            includes += ['-I' + str(runtime), '-I' + str(runtime / 'bits'), '-I' + str(repo(base, 'm68'))]
             flags += ['-mcpu=68000', '-fno-use-cxa-atexit']
             # Build the CRT/BSP in a private directory: never overwrite c_tests objects.
             assembler = str(Path(cxx).with_name('m68k-elf-as'))
@@ -154,14 +158,14 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--workspace', type=Path, default=Path(__file__).resolve().parents[2])
     parser.add_argument('--target', action='append', choices=NAMES)
-    parser.add_argument('--inner', action='append', choices=NAMES)
+    parser.add_argument('--inner', action='append', choices=INNERS)
     parser.add_argument('-j', '--jobs', type=int, default=2)
     parser.add_argument('--build-dir', type=Path)
     args = parser.parse_args()
     if args.jobs < 1: parser.error('jobs must be positive')
     base = args.workspace.resolve()
     work = (args.build_dir or Path(tempfile.mkdtemp(prefix='nested-emulator-build-'))).resolve(); work.mkdir(parents=True, exist_ok=True)
-    targets = args.target or NAMES; inners = args.inner or NAMES
+    targets = args.target or NAMES; inners = args.inner or INNERS
     compilers = {target: compiler(base, target) for target in targets}
     print('Build logs: ' + str(work), flush=True)
     results = []

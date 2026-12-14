@@ -223,7 +223,7 @@ for the target's platform requirements.
     * mg.bat          Builds rvos on Windows using Mingw64 g++. mgr.bat for release-optimized.
     * mt.sh           Builds test .c apps on Linux
     * m.sh/mr.sh      Builds debug/release rvos on Linux or macOS
-    * tools/build-nested-emulators.py builds the six emulators for guest ISAs
+    * tools/build-nested-emulators.py builds the six emulators, ntvdm, ntvcm and ntvao for guest ISAs
     * marm64.bat      Builds rvos on Arm64 Windows
     * mrvos.bat       Builds rvos.elf targeting a RISC-V Linux machine, which rvos can execute.
     * runall.bat      Runs tests in the test folders, assuming they're built for risc-v64
@@ -710,7 +710,9 @@ through the same root Python runner.
 ### Cross-built nested emulators
 
 With all sibling emulator checkouts and their cross-compilers installed, build
-all six emulators for all six ISAs from the rvos checkout:
+all six emulators for all six ISAs from the rvos checkout. The same command also
+builds the ntvdm (8086 + DOS), ntvcm (Z80 + CP/M) and ntvao (6502 + Apple 1)
+emulators from their sibling checkouts for each ISA:
 
 ```sh
 python3 tools/build-nested-emulators.py -j 4
@@ -719,7 +721,8 @@ python3 tools/build-nested-emulators.py -j 4
 The builder writes `<target-repository>/bin/<inner-emulator>`; 32-bit x86 uses
 `x64os/x32bin/<inner-emulator>` alongside the x64 `bin` directory. m68's startup
 and newlib BSP objects are built privately, without replacing test objects.
-`--target m68` or `--inner rvos` restricts the matrix (both are repeatable).
+`--target m68` or `--inner rvos` restricts the matrix (both are repeatable);
+`--inner` also accepts ntvdm, ntvcm and ntvao.
 `--build-dir PATH` retains objects and logs at a chosen location; the default is
 a fresh temporary directory. `NESTED_<TARGET>_CXX` overrides a target compiler,
 for example `NESTED_RVOS_CXX=/usr/bin/riscv64-linux-gnu-g++`.
