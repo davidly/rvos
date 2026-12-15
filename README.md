@@ -859,7 +859,7 @@ executables are stripped (`strip --strip-unneeded`), down from 1.6 GB.
 Both launchers work from any current directory and write the named emulator in
 the checkout. Linux links statically by default; use `STATIC=0` for dynamic
 linking. macOS uses the selected SDK and normal system linking. The shared
-`tools/build-host.sh` contains the platform and compiler selection.
+`tools/build-host.py` contains the platform and compiler selection. The shell and batch launchers require Python 3.
 
 Set `CXX` to a compiler executable (for example `CXX=clang++ ./mr.sh`).
 `CPPFLAGS`, `CXXFLAGS`, `LDFLAGS`, and `LDLIBS` accept whitespace-separated
