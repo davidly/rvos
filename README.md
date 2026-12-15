@@ -101,14 +101,10 @@ checksum-verified `riscv64-lp64d--glibc--stable-2025.08-1` SDK. The macOS
 compiler programs and RISC-V libgfortran are built locally; Linux-hosted
 compiler executables are not used. LTO and libquadmath are disabled.
 The emulator returns Linux `ENOSYS` for `riscv_hwprobe`, allowing this glibc
-to fall back to its baseline implementation during startup. The build applies
-`tools/patches/gcc-14.3.0-riscv-fenv.patch` so libgfortran does not call
-RISC-V glibc's unimplemented trap-control functions. It correctly reports
-exception trapping as unsupported while retaining IEEE exception flags
-and rounding-mode support; normal Fortran links do not emit trap-stub
-warnings. The emulator implements the combined `fcsr` view and register /
-immediate read, write, set, and clear access to its floating-point CSRs.
-An explicit request for trapping still produces a runtime warning.
+to fall back to its baseline implementation during startup. RISC-V glibc
+has stubs for floating-point exception trapping; Fortran links may warn
+about `feenableexcept`, `fedisableexcept`, and `fegetexcept`. These tests
+do not request exception trapping.
 
 With Xcode developer tools installed:
 
@@ -132,8 +128,8 @@ cd c_tests
 ./mallrv.sh      # All C++ and assembly tests; ./mall.sh also selects this on macOS.
 ../rvos bin2/e
 cd ../f_tests
-./mall.sh       # All 12 Fortran programs, each at 0, 1, 2, 3, and fast.
-./runall.sh     # Check all 60 executions against the Fortran baseline.
+./mall.sh       # All 11 Fortran programs, each at 0, 1, 2, 3, and fast.
+./runall.sh     # Check all 55 executions against the Fortran baseline.
 cd ..
 ./runall.sh     # Existing C/Rust regression plus the Fortran suite.
 ```
@@ -174,8 +170,6 @@ expectations and a recursive-call test adapted to spill arguments beyond
 RISC-V's eight integer argument registers. It covers sequential/stream I/O,
 array descriptors and temporaries, complex arithmetic, recursive frames,
 64-bit bit operations, character arguments, and the original benchmarks.
-The additional `fenv` regression checks unsupported trapping, setting and
-clearing IEEE exception flags, and changing/restoring rounding modes.
 The runner ignores timestamp lines and reports nonzero test exits or output
 differences. The older root C/Rust baseline comparison still includes
 host-dependent timestamps and paths.

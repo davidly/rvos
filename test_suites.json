@@ -200,24 +200,6 @@
               "binary": "{compiler}{opt}/{app}.elf",
               "label": "test {compiler}{opt}/{app}",
               "special": false
-            },
-            {
-              "kind": "matrix",
-              "apps": "fenv",
-              "compilers": [
-                "bin"
-              ],
-              "opts": [
-                "0",
-                "1",
-                "2",
-                "3",
-                "fast"
-              ],
-              "binary": "{compiler}{opt}/{app}.elf",
-              "label": "test {compiler}{opt}/{app}",
-              "special": false,
-              "if_source": "f_tests/{app}.f90"
             }
           ]
         }

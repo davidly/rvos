@@ -249,14 +249,4 @@ test bin3/characters
 characters completed with great success
 test binfast/characters
 characters completed with great success
-test bin0/fenv
-fenv completed with great success
-test bin1/fenv
-fenv completed with great success
-test bin2/fenv
-fenv completed with great success
-test bin3/fenv
-fenv completed with great success
-test binfast/fenv
-fenv completed with great success
 Mon 09/01/2025 12:35:09.49
