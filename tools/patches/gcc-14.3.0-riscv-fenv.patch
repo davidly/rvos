@@ -1,0 +1,61 @@
+--- a/libgfortran/config/fpu-glibc.h
++++ b/libgfortran/config/fpu-glibc.h
+@@ -39,6 +39,11 @@
+ 
+ void set_fpu_trap_exceptions (int trap, int notrap)
+ {
++#ifdef __riscv
++  /* RISC-V glibc has only warning stubs for exception trapping.  */
++  (void) trap;
++  (void) notrap;
++#else
+   int mode_set = 0, mode_clr = 0;
+ 
+ #ifdef FE_INVALID
+@@ -89,12 +94,16 @@
+ 
+   feenableexcept (mode_set);
+   fedisableexcept (mode_clr);
++#endif
+ }
+ 
+ 
+ int
+ get_fpu_trap_exceptions (void)
+ {
++#ifdef __riscv
++  return 0;
++#else
+   int exceptions = fegetexcept ();
+   int res = 0;
+ 
+@@ -123,18 +132,29 @@
+ #endif
+ 
+   return res;
++#endif
+ }
+ 
+ 
+ int
+ support_fpu_trap (int flag)
+ {
++#ifdef __riscv
++  (void) flag;
++  return 0;
++#else
+   return support_fpu_flag (flag);
++#endif
+ }
+ 
+ 
+ void set_fpu (void)
+ {
++#ifdef __riscv
++  if (options.fpe)
++    estr_write ("Fortran runtime warning: floating-point exception trapping "
++                "is not supported on RISC-V.\n");
++#endif
+ #ifndef FE_INVALID
+   if (options.fpe & GFC_FPE_INVALID)
+     estr_write ("Fortran runtime warning: IEEE 'invalid operation' "

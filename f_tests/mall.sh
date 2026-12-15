@@ -12,7 +12,7 @@ do
     done
 done
 
-for arg in primes unformatted arrays complexmath recursion int64bits characters;
+for arg in primes unformatted arrays complexmath recursion int64bits characters fenv;
 do
     echo $arg
     for optflag in 0 1 2 3 fast; do

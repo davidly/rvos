@@ -34,6 +34,11 @@ fetch binutils-2.43.1.tar.xz https://ftp.gnu.org/gnu/binutils/binutils-2.43.1.ta
 [ -d "$linux" ] || tar -xf linux-toolchain.tar.xz
 [ -d gcc-14.3.0 ] || tar -xf gcc-14.3.0.tar.xz
 [ -d binutils-2.43.1 ] || tar -xf binutils-2.43.1.tar.xz
+# glibc exposes trap-control symbols on RISC-V, but they are warning stubs.
+# Keep IEEE flags/rounding support while correctly reporting no trap support.
+if ! grep -Fq 'RISC-V glibc has only warning stubs' gcc-14.3.0/libgfortran/config/fpu-glibc.h; then
+    patch -d gcc-14.3.0 -p1 < "$repo/tools/patches/gcc-14.3.0-riscv-fenv.patch"
+fi
 mkdir -p "$prefix/$target" binutils-build gcc-build
 # Reuse target libraries and headers, never the Linux host executables.
 cp -a "$linux/$target/sysroot" "$prefix/$target/"
