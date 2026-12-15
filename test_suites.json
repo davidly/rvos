@@ -209,7 +209,15 @@
             {
               "kind": "unittest",
               "directory": "tests",
-              "parallel": true
+              "parallel": true,
+              "guest_safe_modules": [
+                "test_build_host",
+                "test_clone3",
+                "test_fast_tier",
+                "test_fp_rounding",
+                "test_matrix_sqrt",
+                "test_runall"
+              ]
             }
           ]
         }
@@ -302,7 +310,14 @@
           "complexmath",
           "recursion",
           "characters"
-        ]
+        ],
+        "priorities": {
+          "test_fast_tier": 100,
+          "test_fast_path": 100,
+          "test_compiler_instructions": 100,
+          "test_integer_decode": 100,
+          "test_matrix_sqrt": 100
+        }
       }
     }
   }

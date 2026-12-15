@@ -1,4 +1,5 @@
 """Random RISC-V programs must behave the same in the fast tier and the original instruction loop."""
+import concurrent.futures
 import os
 from pathlib import Path
 import shlex
@@ -19,17 +20,21 @@ class FastTierTests(unittest.TestCase):
         return p.stdout
 
     def test_random_programs(self):
-        compiler = shlex.split(os.environ.get('CXX', '')) or [shutil.which('g++') or shutil.which('clang++') or '']
+        compiler = shlex.split(os.environ.get('CXX', '')) or [shutil.which('clang++') or shutil.which('g++') or '']
         if not compiler[0]:
             self.skipTest('A native GNU-compatible C++ compiler is required')
         with tempfile.TemporaryDirectory(prefix='fast-tier-') as temp:
             temp = Path(temp)
             programs = temp / 'programs.bin'
             builds = {'fast': [], 'slow': ['-DRV_NO_FAST_TIER']}
-            for name, flags in builds.items():
+            def build(item):
+                name, flags = item
                 self.run_command(compiler + ['-std=c++17', '-w', '-O2', '-DNDEBUG', '-DRVOS', '-fsigned-char',
                                              '-I' + str(ROOT)] + flags +
                                  [ROOT / 'tests/fast_tier_fuzz.cxx', '-o', temp / name])
+            workers = min(2, int(os.environ.get('EMULATOR_TEST_JOBS', str(os.cpu_count() or 1))))
+            with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, workers)) as pool:
+                list(pool.map(build, builds.items()))
             self.run_command([temp / 'fast', 'dump', programs, COUNT, SEED])
             fast, slow = (self.run_command([temp / name, 'play', programs]).splitlines() for name in builds)
             self.assertEqual(len(slow), COUNT, slow[-1:])
