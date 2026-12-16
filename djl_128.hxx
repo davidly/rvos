@@ -31,12 +31,16 @@ class CMultiply128
 
         static void mul_s64_s64( int64_t *rh, int64_t *rl, int64_t x, int64_t y )
         {
-            mul_u64_u64( (uint64_t *) rh, (uint64_t *) rl, (uint64_t) x, (uint64_t) y );
+            uint64_t high, low;
+            mul_u64_u64( &high, &low, (uint64_t) x, (uint64_t) y );
 
+            // Sign corrections wrap modulo 2^64 in the high word.
             if ( x < 0 )
-                *rh -= y;
+                high -= (uint64_t) y;
             if ( y < 0 )
-                *rh -= x;
+                high -= (uint64_t) x;
+            *rh = (int64_t) high;
+            *rl = (int64_t) low;
         } //mul_s64_s64
 
         static uint64_t mul_u64_u64( uint64_t x, uint64_t y, uint64_t *rh )
