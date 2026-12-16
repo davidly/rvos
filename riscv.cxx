@@ -19,6 +19,7 @@
 #define NOMINMAX // otherwise windows.h overrides things like std::numeric_limits<T>::max()
 
 #include <stdint.h>
+#include <inttypes.h>
 #include <memory.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -1032,7 +1033,7 @@ void RiscV::trace_state()
     if ( 0 != symbol_name[ 0 ] )
     {
         if ( 0 != offset )
-            snprintf( symbol_offset, _countof( symbol_offset ), " + %llx", offset );
+            snprintf( symbol_offset, _countof( symbol_offset ), " + %" PRIx64, offset );
         strcat( symbol_offset, "\n            " );
     }
 
@@ -1041,7 +1042,7 @@ void RiscV::trace_state()
     int len = 0;
     for ( int r = 3; r <= 31; r++ ) // skip over zero, ra, and sp
         if ( 0 != regs[ r ] )
-            len += snprintf( & reg_string[ len ], 32, "%s:%llx ", register_names[ r ], regs[ r ] );
+            len += snprintf( & reg_string[ len ], 32, "%s:%" PRIx64 " ", register_names[ r ], regs[ r ] );
 
     tracer.Trace( "pc %8llx %s%s op %8llx %sra:%llx sp:%llx => ", pc, symbol_name, symbol_offset, op, reg_string, regs[ ra ], regs[ sp ] );
 
@@ -1823,14 +1824,14 @@ __declspec(noinline)
 #endif
 void RiscV::unhandled()
 {
-    printf( "unhandled op %llx optype %llx == %c\n", op, opcode_type, instruction_types[ riscv_types[ opcode_type ] ] );
-    printf( "  funct3 %llx, funct7 %llx, rs1 %llx, rs2 %llx, rd %llx, i_imm %llx, u_imm %llx, s_imm %llx\n",
-            funct3, funct7, rs1, rs2, rd, i_imm, u_imm, s_imm );
-    tracer.Trace( "unhandled op %llx optype %llx == %c\n", op, opcode_type, instruction_types[ riscv_types[ opcode_type ] ] );
-    tracer.Trace( "  funct3 %llx, funct7 %llx, rs1 %llx, rs2 %llx, rd %llx, i_imm %llx, u_imm %llx, s_imm %llx\n",
-                  funct3, funct7, rs1, rs2, rd, i_imm, u_imm, s_imm );
-    printf( "  pc %llx, opcode %x, base %llx, mem_size %llx, stack_top %llx, stack_size %llx\n", pc, getui32( pc ), base, mem_size, stack_top, stack_size );
-    tracer.Trace( "  pc %llx, opcode %x, base %llx, mem_size %llx, stack_top %llx, stack_size %llx\n", pc, getui32( pc ), base, mem_size, stack_top, stack_size );
+    printf( "unhandled op %" PRIx64 " optype %" PRIx64 " == %c\n", op, opcode_type, instruction_types[ riscv_types[ opcode_type ] ] );
+    printf( "  funct3 %" PRIx64 ", funct7 %" PRIx64 ", rs1 %" PRIx64 ", rs2 %" PRIx64 ", rd %" PRIx64 ", i_imm %" PRIx64 ", u_imm %" PRIx64 ", s_imm %" PRIx64 "\n",
+            funct3, funct7, rs1, rs2, rd, (uint64_t) i_imm, (uint64_t) u_imm, (uint64_t) s_imm );
+    tracer.Trace( "unhandled op %" PRIx64 " optype %" PRIx64 " == %c\n", op, opcode_type, instruction_types[ riscv_types[ opcode_type ] ] );
+    tracer.Trace( "  funct3 %" PRIx64 ", funct7 %" PRIx64 ", rs1 %" PRIx64 ", rs2 %" PRIx64 ", rd %" PRIx64 ", i_imm %" PRIx64 ", u_imm %" PRIx64 ", s_imm %" PRIx64 "\n",
+                  funct3, funct7, rs1, rs2, rd, (uint64_t) i_imm, (uint64_t) u_imm, (uint64_t) s_imm );
+    printf( "  pc %" PRIx64 ", opcode %x, base %" PRIx64 ", mem_size %" PRIx64 ", stack_top %" PRIx64 ", stack_size %" PRIx64 "\n", pc, getui32( pc ), base, mem_size, stack_top, stack_size );
+    tracer.Trace( "  pc %" PRIx64 ", opcode %x, base %" PRIx64 ", mem_size %" PRIx64 ", stack_top %" PRIx64 ", stack_size %" PRIx64 "\n", pc, getui32( pc ), base, mem_size, stack_top, stack_size );
     emulator_hard_termination( *this, "opcode not handled:", op );
 } //unhandled
 
