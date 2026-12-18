@@ -58,8 +58,14 @@ int main(void) {
 class PrlimitTests(unittest.TestCase):
     def test_rvos(self):
         target = 'riscv64-buildroot-linux-gnu'
-        host = 'windows-x64' if os.name == 'nt' else 'linux'
-        prefix = Path(os.environ.get('RVOS_TOOLCHAIN', ROOT / 'toolchains' / (target + '-' + host)))
+        # Where tools/build-*-toolchain.sh install the guest toolchain on each host.
+        if os.name == 'nt':
+            default = target + '-windows-x64'
+        elif platform.system() == 'Darwin':
+            default = 'riscv64-gcc-14.3.0-macos'
+        else:
+            default = target + '-linux'
+        prefix = Path(os.environ.get('RVOS_TOOLCHAIN', ROOT / 'toolchains' / default))
         cc = prefix / 'bin' / (target + '-gcc' + EXE)
         if not cc.is_file() and platform.system() == 'Linux' and platform.machine() == 'riscv64':
             cc = Path(shutil.which('gcc') or 'gcc')
